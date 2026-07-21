@@ -1,0 +1,437 @@
+import React, { createContext, useContext, useReducer, useEffect, useRef, useCallback } from 'react';
+import { v4 as uuidv4 } from 'uuid';
+import {
+  ChatMessage,
+  Conversation,
+  ConnectionStatus,
+  GenerationStatus,
+  MessageType,
+  Settings,
+  PageContext,
+  HistoryEntry,
+  ExtensionMessage,
+} from '../../shared/types';
+import { STORAGE_KEYS, DEFAULT_SETTINGS } from '../../shared/constants';
+
+interface ChatState {
+  conversations: Conversation[];
+  currentConversationId: string | null;
+  connectionStatus: ConnectionStatus;
+  generationStatus: GenerationStatus;
+  settings: Settings;
+  pendingContext: PageContext | null;
+}
+
+type ChatAction =
+  | { type: 'ADD_MESSAGE'; conversationId: string; message: ChatMessage }
+  | { type: 'UPDATE_MESSAGE'; conversationId: string; messageId: string; content: string }
+  | { type: 'SET_STREAMING'; conversationId: string; messageId: string; isStreaming: boolean }
+  | { type: 'CREATE_CONVERSATION'; conversation: Conversation }
+  | { type: 'SWITCH_CONVERSATION'; conversationId: string }
+  | { type: 'DELETE_CONVERSATION'; conversationId: string }
+  | { type: 'CLEAR_CONVERSATION'; conversationId: string }
+  | { type: 'RENAME_CONVERSATION'; conversationId: string; title: string }
+  | { type: 'SET_CONNECTION_STATUS'; status: ConnectionStatus }
+  | { type: 'SET_GENERATION_STATUS'; status: GenerationStatus }
+  | { type: 'SET_SETTINGS'; settings: Settings }
+  | { type: 'SET_PENDING_CONTEXT'; context: PageContext | null }
+  | { type: 'LOAD_STATE'; state: Partial<ChatState> };
+
+const initialState: ChatState = {
+  conversations: [],
+  currentConversationId: null,
+  connectionStatus: 'disconnected',
+  generationStatus: 'idle',
+  settings: DEFAULT_SETTINGS,
+  pendingContext: null,
+};
+
+function chatReducer(state: ChatState, action: ChatAction): ChatState {
+  switch (action.type) {
+    case 'ADD_MESSAGE': {
+      const idx = state.conversations.findIndex((c) => c.id === action.conversationId);
+      if (idx === -1) return state;
+      const updated = [...state.conversations];
+      updated[idx] = {
+        ...updated[idx],
+        messages: [...updated[idx].messages, action.message],
+        updatedAt: Date.now(),
+      };
+      return { ...state, conversations: updated };
+    }
+
+    case 'UPDATE_MESSAGE': {
+      const idx = state.conversations.findIndex((c) => c.id === action.conversationId);
+      if (idx === -1) return state;
+      const updated = [...state.conversations];
+      const conv = { ...updated[idx] };
+      conv.messages = conv.messages.map((m) =>
+        m.id === action.messageId ? { ...m, content: action.content } : m
+      );
+      updated[idx] = conv;
+      return { ...state, conversations: updated };
+    }
+
+    case 'SET_STREAMING': {
+      const idx = state.conversations.findIndex((c) => c.id === action.conversationId);
+      if (idx === -1) return state;
+      const updated = [...state.conversations];
+      const conv = { ...updated[idx] };
+      conv.messages = conv.messages.map((m) =>
+        m.id === action.messageId ? { ...m, isStreaming: action.isStreaming } : m
+      );
+      updated[idx] = conv;
+      return { ...state, conversations: updated };
+    }
+
+    case 'CREATE_CONVERSATION':
+      return {
+        ...state,
+        conversations: [action.conversation, ...state.conversations],
+        currentConversationId: action.conversation.id,
+      };
+
+    case 'SWITCH_CONVERSATION':
+      return { ...state, currentConversationId: action.conversationId };
+
+    case 'DELETE_CONVERSATION': {
+      const filtered = state.conversations.filter((c) => c.id !== action.conversationId);
+      const newCurrentId =
+        state.currentConversationId === action.conversationId
+          ? filtered[0]?.id || null
+          : state.currentConversationId;
+      return { ...state, conversations: filtered, currentConversationId: newCurrentId };
+    }
+
+    case 'CLEAR_CONVERSATION':
+      return {
+        ...state,
+        conversations: state.conversations.map((c) =>
+          c.id === action.conversationId ? { ...c, messages: [], updatedAt: Date.now() } : c
+        ),
+      };
+
+    case 'RENAME_CONVERSATION':
+      return {
+        ...state,
+        conversations: state.conversations.map((c) =>
+          c.id === action.conversationId ? { ...c, title: action.title } : c
+        ),
+      };
+
+    case 'SET_CONNECTION_STATUS':
+      return { ...state, connectionStatus: action.status };
+
+    case 'SET_GENERATION_STATUS':
+      return { ...state, generationStatus: action.status };
+
+    case 'SET_SETTINGS':
+      return { ...state, settings: action.settings };
+
+    case 'SET_PENDING_CONTEXT':
+      return { ...state, pendingContext: action.context };
+
+    case 'LOAD_STATE':
+      return { ...state, ...action.state };
+
+    default:
+      return state;
+  }
+}
+
+interface ChatContextValue {
+  state: ChatState;
+  dispatch: React.Dispatch<ChatAction>;
+  sendMessage: (text: string) => void;
+  stopGeneration: () => void;
+  createNewConversation: () => void;
+  clearPendingContext: () => void;
+  saveSettings: (settings: Settings) => void;
+  fetchModels: (baseUrl: string, apiKey: string) => Promise<{ models?: string[]; error?: string }>;
+  currentConversation: Conversation | null;
+  isConfigured: boolean;
+}
+
+const ChatContext = createContext<ChatContextValue | null>(null);
+
+export function ChatProvider({ children }: { children: React.ReactNode }) {
+  const [state, dispatch] = useReducer(chatReducer, initialState);
+  const portRef = useRef<chrome.runtime.Port | null>(null);
+  const currentAssistantMessageIdRef = useRef<string | null>(null);
+  const currentConversationIdRef = useRef<string | null>(null);
+
+  const currentConversation =
+    state.conversations.find((c) => c.id === state.currentConversationId) || null;
+
+  useEffect(() => {
+    currentConversationIdRef.current = state.currentConversationId;
+  }, [state.currentConversationId]);
+
+  // 加载历史对话
+  useEffect(() => {
+    chrome.storage.local.get(
+      [STORAGE_KEYS.CONVERSATIONS, STORAGE_KEYS.CURRENT_CONVERSATION],
+      (result: { [key: string]: any }) => {
+        const conversations: Conversation[] = result[STORAGE_KEYS.CONVERSATIONS] || [];
+        const currentId: string | null = result[STORAGE_KEYS.CURRENT_CONVERSATION] || null;
+        if (conversations.length > 0) {
+          dispatch({
+            type: 'LOAD_STATE',
+            state: { conversations, currentConversationId: currentId || conversations[0].id },
+          });
+        } else {
+          createNewConversation();
+        }
+      }
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 持久化对话
+  useEffect(() => {
+    if (state.conversations.length > 0) {
+      chrome.storage.local.set({
+        [STORAGE_KEYS.CONVERSATIONS]: state.conversations,
+        [STORAGE_KEYS.CURRENT_CONVERSATION]: state.currentConversationId,
+      });
+    }
+  }, [state.conversations, state.currentConversationId]);
+
+  // 连接 background
+  useEffect(() => {
+    const port = chrome.runtime.connect({ name: 'sidepanel' });
+    portRef.current = port;
+
+    port.onMessage.addListener((message: ExtensionMessage) => {
+      const convId = currentConversationIdRef.current;
+
+      switch (message.type) {
+        case MessageType.ASK_WITH_SELECTION: {
+          dispatch({ type: 'SET_PENDING_CONTEXT', context: message.payload as PageContext });
+          break;
+        }
+
+        case MessageType.RECEIVE_REPLY_CHUNK: {
+          if (!convId) return;
+          if (!currentAssistantMessageIdRef.current) {
+            const assistantMsg: ChatMessage = {
+              id: uuidv4(),
+              role: 'assistant',
+              content: message.payload.content,
+              timestamp: Date.now(),
+              isStreaming: true,
+            };
+            currentAssistantMessageIdRef.current = assistantMsg.id;
+            dispatch({ type: 'ADD_MESSAGE', conversationId: convId, message: assistantMsg });
+            dispatch({ type: 'SET_GENERATION_STATUS', status: 'generating' });
+          } else {
+            dispatch({
+              type: 'UPDATE_MESSAGE',
+              conversationId: convId,
+              messageId: currentAssistantMessageIdRef.current,
+              content: message.payload.content,
+            });
+          }
+          break;
+        }
+
+        case MessageType.RECEIVE_REPLY_DONE: {
+          if (currentAssistantMessageIdRef.current && convId) {
+            dispatch({
+              type: 'SET_STREAMING',
+              conversationId: convId,
+              messageId: currentAssistantMessageIdRef.current,
+              isStreaming: false,
+            });
+            if (message.payload?.content) {
+              dispatch({
+                type: 'UPDATE_MESSAGE',
+                conversationId: convId,
+                messageId: currentAssistantMessageIdRef.current,
+                content: message.payload.content,
+              });
+            }
+          }
+          currentAssistantMessageIdRef.current = null;
+          dispatch({ type: 'SET_GENERATION_STATUS', status: 'idle' });
+          break;
+        }
+
+        case MessageType.RECEIVE_REPLY_ERROR: {
+          const errMsg = `⚠️ ${message.payload?.message || '发生错误'}`;
+          if (currentAssistantMessageIdRef.current && convId) {
+            // 已有流式占位，替换为错误
+            dispatch({
+              type: 'SET_STREAMING',
+              conversationId: convId,
+              messageId: currentAssistantMessageIdRef.current,
+              isStreaming: false,
+            });
+            dispatch({
+              type: 'UPDATE_MESSAGE',
+              conversationId: convId,
+              messageId: currentAssistantMessageIdRef.current,
+              content: errMsg,
+            });
+          } else if (convId) {
+            // 没有占位，新增一条错误消息
+            dispatch({
+              type: 'ADD_MESSAGE',
+              conversationId: convId,
+              message: {
+                id: uuidv4(),
+                role: 'assistant',
+                content: errMsg,
+                timestamp: Date.now(),
+              },
+            });
+          }
+          currentAssistantMessageIdRef.current = null;
+          dispatch({ type: 'SET_GENERATION_STATUS', status: 'idle' });
+          break;
+        }
+
+        case MessageType.STATUS_UPDATE: {
+          dispatch({
+            type: 'SET_CONNECTION_STATUS',
+            status:
+              message.payload?.status ||
+              (message.payload?.connected ? 'connected' : 'disconnected'),
+          });
+          break;
+        }
+
+        case MessageType.SETTINGS_UPDATED: {
+          dispatch({ type: 'SET_SETTINGS', settings: message.payload as Settings });
+          break;
+        }
+      }
+    });
+
+    // 拉取初始设置 + 连接状态
+    port.postMessage({ type: MessageType.GET_SETTINGS });
+    port.postMessage({ type: MessageType.CHECK_STATUS });
+
+    port.onDisconnect.addListener(() => {
+      portRef.current = null;
+    });
+
+    return () => {
+      port.disconnect();
+    };
+  }, []);
+
+  const sendMessage = useCallback(
+    (text: string) => {
+      const convId = state.currentConversationId;
+      if (!convId || !text.trim()) return;
+
+      // 取发送前的历史（不含本轮 user，不含流式占位）
+      const history: HistoryEntry[] = (currentConversation?.messages || [])
+        .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content && !m.isStreaming)
+        .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }));
+
+      const context = state.pendingContext;
+
+      const userMsg: ChatMessage = {
+        id: uuidv4(),
+        role: 'user',
+        content: text.trim(),
+        timestamp: Date.now(),
+      };
+      dispatch({ type: 'ADD_MESSAGE', conversationId: convId, message: userMsg });
+
+      // 首条消息更新对话标题
+      if (currentConversation && currentConversation.messages.length === 0) {
+        const title = text.trim().slice(0, 20) + (text.trim().length > 20 ? '...' : '');
+        dispatch({ type: 'RENAME_CONVERSATION', conversationId: convId, title });
+      }
+
+      portRef.current?.postMessage({
+        type: MessageType.SEND_MESSAGE,
+        payload: { text: text.trim(), context, history },
+      });
+
+      // 清除待发送上下文
+      if (context) {
+        dispatch({ type: 'SET_PENDING_CONTEXT', context: null });
+      }
+    },
+    [state.currentConversationId, state.pendingContext, currentConversation]
+  );
+
+  const stopGeneration = useCallback(() => {
+    portRef.current?.postMessage({ type: MessageType.STOP_GENERATION });
+    dispatch({ type: 'SET_GENERATION_STATUS', status: 'stopping' });
+  }, []);
+
+  const createNewConversation = useCallback(() => {
+    const newConv: Conversation = {
+      id: uuidv4(),
+      title: '新对话',
+      messages: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    dispatch({ type: 'CREATE_CONVERSATION', conversation: newConv });
+  }, []);
+
+  const clearPendingContext = useCallback(() => {
+    dispatch({ type: 'SET_PENDING_CONTEXT', context: null });
+  }, []);
+
+  const saveSettings = useCallback((settings: Settings) => {
+    portRef.current?.postMessage({ type: MessageType.SAVE_SETTINGS, payload: settings });
+  }, []);
+
+  const fetchModels = useCallback((baseUrl: string, apiKey: string) => {
+    return new Promise<{ models?: string[]; error?: string }>((resolve) => {
+      const port = portRef.current;
+      if (!port) {
+        resolve({ error: '未连接到 background' });
+        return;
+      }
+      const listener = (msg: ExtensionMessage) => {
+        if (msg.type === MessageType.MODELS_RESULT) {
+          port.onMessage.removeListener(listener);
+          resolve(msg.payload as { models?: string[]; error?: string });
+        }
+      };
+      port.onMessage.addListener(listener);
+      port.postMessage({ type: MessageType.FETCH_MODELS, payload: { baseUrl, apiKey } });
+    });
+  }, []);
+
+  const isConfigured = !!(
+    state.settings.baseUrl &&
+    state.settings.apiKey &&
+    state.settings.model
+  );
+
+  return (
+    <ChatContext.Provider
+      value={{
+        state,
+        dispatch,
+        sendMessage,
+        stopGeneration,
+        createNewConversation,
+        clearPendingContext,
+        saveSettings,
+        fetchModels,
+        currentConversation,
+        isConfigured,
+      }}
+    >
+      {children}
+    </ChatContext.Provider>
+  );
+}
+
+export function useChat() {
+  const context = useContext(ChatContext);
+  if (!context) {
+    throw new Error('useChat must be used within ChatProvider');
+  }
+  return context;
+}
