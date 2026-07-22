@@ -153,6 +153,7 @@ interface ChatContextValue {
   stopGeneration: () => void;
   createNewConversation: () => void;
   clearPendingContext: () => void;
+  attachCurrentPage: () => Promise<boolean>;
   saveSettings: (settings: Settings) => void;
   fetchModels: (baseUrl: string, apiKey: string) => Promise<{ models?: string[]; error?: string }>;
   testConnection: (baseUrl: string, apiKey: string) => Promise<{ ok: boolean; error?: string; modelCount?: number }>;
@@ -421,6 +422,34 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     dispatch({ type: 'SET_PENDING_CONTEXT', context: null });
   }, []);
 
+  /** 「附加当前页」：取当前标签页上下文并挂到输入卡片（发送时带完整正文） */
+  const attachCurrentPage = useCallback(() => {
+    return new Promise<boolean>((resolve) => {
+      if (!portRef.current) {
+        reconnectRef.current();
+      }
+      const port = portRef.current;
+      if (!port) {
+        resolve(false);
+        return;
+      }
+      const listener = (msg: ExtensionMessage) => {
+        if (msg.type === MessageType.TAB_CONTEXT_RESULT) {
+          port.onMessage.removeListener(listener);
+          const ctx = msg.payload as PageContext | null;
+          if (ctx && (ctx.url || ctx.title)) {
+            dispatch({ type: 'SET_PENDING_CONTEXT', context: { ...ctx, attachFullPage: true } });
+            resolve(true);
+          } else {
+            resolve(false);
+          }
+        }
+      };
+      port.onMessage.addListener(listener);
+      port.postMessage({ type: MessageType.GET_TAB_CONTEXT });
+    });
+  }, []);
+
   const saveSettings = useCallback((settings: Settings) => {
     if (!portRef.current) {
       reconnectRef.current();
@@ -485,6 +514,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         stopGeneration,
         createNewConversation,
         clearPendingContext,
+        attachCurrentPage,
         saveSettings,
         fetchModels,
         testConnection,

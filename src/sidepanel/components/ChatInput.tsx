@@ -8,8 +8,9 @@ interface Props {
 
 export default function ChatInput({ onOpenSettings }: Props) {
   const [text, setText] = useState('');
+  const [attaching, setAttaching] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const { sendMessage, stopGeneration, state, clearPendingContext, isConfigured } = useChat();
+  const { sendMessage, stopGeneration, state, clearPendingContext, attachCurrentPage, isConfigured } = useChat();
   const isGenerating = state.generationStatus === 'generating';
   const pendingContext = state.pendingContext;
 
@@ -40,6 +41,12 @@ export default function ChatInput({ onOpenSettings }: Props) {
     }
   };
 
+  const handleAttachPage = async () => {
+    setAttaching(true);
+    await attachCurrentPage();
+    setAttaching(false);
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -61,7 +68,7 @@ export default function ChatInput({ onOpenSettings }: Props) {
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 flex-1">
                 <p className="text-[10px] font-medium text-primary-700">
-                  {pendingContext.selection ? '已选中网页片段' : '已附带当前页面'}
+                  {pendingContext.selection ? '已选中网页片段' : '已附带当前页面（将发送正文）'}
                 </p>
                 {pendingContext.selection && (
                   <p className="text-xs text-gray-600 line-clamp-2 mt-0.5">
@@ -97,7 +104,27 @@ export default function ChatInput({ onOpenSettings }: Props) {
           rows={1}
         />
         <div className="flex items-center justify-between gap-2 pl-2 pr-2 pb-2">
-          <ModelSwitcher onOpenSettings={onOpenSettings} />
+          <div className="flex items-center gap-1 min-w-0">
+            <ModelSwitcher onOpenSettings={onOpenSettings} />
+            {!pendingContext && (
+              <button
+                onClick={handleAttachPage}
+                disabled={attaching || isGenerating}
+                className="flex items-center gap-1 px-2 py-1 rounded-full text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-700 disabled:opacity-50 transition-colors"
+                title="把当前页面的正文作为上下文一起发送"
+              >
+                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
+                  />
+                </svg>
+                {attaching ? '读取中...' : '附加当前页'}
+              </button>
+            )}
+          </div>
           <button
             onClick={handleSubmit}
             title={isGenerating ? '停止生成' : '发送（Enter）'}
