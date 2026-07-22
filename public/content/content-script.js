@@ -1,11 +1,12 @@
 // Content Script：网页上下文采集 + 圆形悬浮按钮（FAB）快速打开侧边栏
 // 作为自包含 IIFE 脚本部署（MV3 content_scripts 不支持 ES module）。
-// 注意：PAGE_TEXT_MAX_LENGTH 需与 src/shared/constants.ts 保持一致（当前 2000）；
+// 注意：PAGE_TEXT_MAX_LENGTH 需与 src/shared/constants.ts 保持一致（当前 32000）；
 //       SETTINGS_KEY 需与 src/shared/constants.ts 的 STORAGE_KEYS.SETTINGS 保持一致。
 (function () {
   'use strict';
 
-  var PAGE_TEXT_MAX_LENGTH = 2000;
+  // 正文上限保护（防异常超大页面撑爆请求），正常文章全文发送
+  var PAGE_TEXT_MAX_LENGTH = 32000;
   var SIDE_PANEL_OPEN_KEY = 'side_panel_open';
   var FAB_TOP_RATIO_KEY = 'fab_top_ratio';
   var SETTINGS_KEY = 'ai_sidebar_settings';
@@ -20,6 +21,33 @@
   // ---------------------------------------------------------------------------
   // 1) 网页上下文采集
   // ---------------------------------------------------------------------------
+  /**
+   * 智能提取页面正文：优先 article/main/[role=main] 主内容容器，
+   * 克隆后剔除导航、页脚、脚本等噪音节点，再压缩空白。
+   * 只用语义化选择器，不猜 class，避免误删正文。
+   */
+  function extractMainText() {
+    var root =
+      document.querySelector('article') ||
+      document.querySelector('main') ||
+      document.querySelector('[role="main"]') ||
+      document.body;
+    if (!root) return '';
+    var clone = root.cloneNode(true);
+    var noisy = clone.querySelectorAll(
+      'script,style,noscript,iframe,svg,canvas,template,' +
+      'nav,footer,header,aside,form,' +
+      '[role="navigation"],[role="banner"],[role="contentinfo"],[role="search"],[aria-hidden="true"]'
+    );
+    for (var i = 0; i < noisy.length; i++) {
+      if (noisy[i].parentNode) noisy[i].parentNode.removeChild(noisy[i]);
+    }
+    var text = clone.textContent || '';
+    // 压缩连续空格与空行，保留段落结构
+    text = text.replace(/[ \t\u00a0]+/g, ' ').replace(/\n\s*\n+/g, '\n\n').trim();
+    return text.slice(0, PAGE_TEXT_MAX_LENGTH);
+  }
+
   function getPageContext() {
     var selection = '';
     try {
@@ -27,17 +55,17 @@
     } catch (e) {
       selection = '';
     }
-    var bodyText = '';
+    var mainText = '';
     try {
-      bodyText = (document.body && document.body.innerText) || '';
+      mainText = extractMainText();
     } catch (e) {
-      bodyText = '';
+      mainText = '';
     }
     return {
       selection: selection,
       title: document.title || '',
       url: location.href,
-      text: bodyText.slice(0, PAGE_TEXT_MAX_LENGTH),
+      text: mainText,
     };
   }
 

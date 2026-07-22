@@ -71,6 +71,11 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   }
 
   pendingContext = context;
+  // sidepanel 已打开时立即下发（否则只在 onConnect 时下发会导致已开面板收不到上下文）
+  if (sidePanelPort) {
+    postToSidePanel({ type: MessageType.ASK_WITH_SELECTION, payload: context });
+    pendingContext = null;
+  }
   await chrome.sidePanel.open({ windowId: tab.windowId });
 });
 
@@ -194,6 +199,14 @@ async function getSettings(): Promise<Settings> {
       }
       // 迁移：旧数据没有 hiddenFabSites → 补空数组
       if (!Array.isArray(settings.hiddenFabSites)) settings.hiddenFabSites = [];
+      // 迁移：旧的 includePageText 开关 → pageContextMode
+      const raw = (result[STORAGE_KEYS.SETTINGS] || {}) as Partial<Settings> & {
+        includePageText?: boolean;
+      };
+      if (!raw.pageContextMode) {
+        settings.pageContextMode = raw.includePageText ? 'page' : 'selection';
+      }
+      delete (settings as any).includePageText;
       resolve(settings);
     });
   });
@@ -425,8 +438,8 @@ function buildMessages(
     if (context.title) parts.push(`标题: ${context.title}`);
     if (context.url) parts.push(`URL: ${context.url}`);
     if (context.selection) parts.push(`选中内容: ${context.selection}`);
-    if (settings.includePageText && context.text) {
-      parts.push(`页面正文摘要:\n${context.text}`);
+    if (settings.pageContextMode === 'page' && context.text) {
+      parts.push(`页面正文:\n${context.text}`);
     }
     parts.push('', `【问题】\n${text}`);
     userContent = parts.join('\n');

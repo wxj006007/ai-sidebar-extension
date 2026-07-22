@@ -27,8 +27,13 @@ export interface PageContext {
   selection: string;   // 选中文本
   title: string;       // 页面标题
   url: string;         // 页面 URL
-  text?: string;       // 页面正文摘要（受 includePageText 开关控制）
+  text?: string;       // 智能提取的页面正文（受 pageContextMode 控制是否使用）
 }
+
+/** 页面上下文附带模式 */
+export type PageContextMode =
+  | 'selection'  // 仅选中内容（标题 + URL + 选中段落，最省 token）
+  | 'page';      // 选中内容 + 智能提取的页面正文（长页面 token 消耗大）
 
 /** 收藏的模型：支持别名与模型级独立配置 */
 export interface SavedModel {
@@ -42,7 +47,7 @@ export interface Settings {
   baseUrl: string;
   apiKey: string;
   model: string;            // 当前激活模型 id（应为 savedModels 之一，或空）
-  includePageText: boolean;  // 是否附带页面正文摘要
+  pageContextMode: PageContextMode; // 右键问 AI 时附带的页面上下文范围
   savedModels: SavedModel[]; // 用户收藏的模型列表（持久化、可编辑、可删）
   hiddenFabSites: string[]; // 用户通过悬浮窗小叉叉隐藏的站点 hostname 列表
 }

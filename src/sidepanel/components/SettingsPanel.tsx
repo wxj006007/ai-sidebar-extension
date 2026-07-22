@@ -409,21 +409,45 @@ export default function SettingsPanel({ onClose }: Props) {
           </p>
         </div>
 
-        {/* includePageText */}
-        <label className="flex items-start gap-2 cursor-pointer pt-2 border-t border-gray-200">
-          <input
-            type="checkbox"
-            checked={form.includePageText}
-            onChange={(e) => update('includePageText', e.target.checked)}
-            className="mt-0.5 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-          />
-          <div>
-            <span className="text-xs font-medium text-gray-700">附带页面正文摘要</span>
-            <p className="text-[10px] text-gray-400">
-              右键问 AI 时，把页面正文前 2000 字一并发给模型（消耗更多 token）
-            </p>
+        {/* 页面上下文 */}
+        <div className="pt-2 border-t border-gray-200">
+          <label className="block text-xs font-medium text-gray-600 mb-1">页面上下文</label>
+          <p className="text-[10px] text-gray-400 mb-2">
+            右键「问 AI」时，随问题一起发送给模型的网页内容范围
+          </p>
+          <div className="space-y-2">
+            <label className="flex items-start gap-2 cursor-pointer">
+              <input
+                type="radio"
+                name="pageContextMode"
+                checked={form.pageContextMode === 'selection'}
+                onChange={() => update('pageContextMode', 'selection')}
+                className="mt-0.5 border-gray-300 text-primary-600 focus:ring-primary-500"
+              />
+              <div>
+                <span className="text-xs font-medium text-gray-700">仅选中内容</span>
+                <p className="text-[10px] text-gray-400">
+                  发送页面标题、URL 和鼠标选中的段落，最省 token
+                </p>
+              </div>
+            </label>
+            <label className="flex items-start gap-2 cursor-pointer">
+              <input
+                type="radio"
+                name="pageContextMode"
+                checked={form.pageContextMode === 'page'}
+                onChange={() => update('pageContextMode', 'page')}
+                className="mt-0.5 border-gray-300 text-primary-600 focus:ring-primary-500"
+              />
+              <div>
+                <span className="text-xs font-medium text-gray-700">选中内容 + 页面正文</span>
+                <p className="text-[10px] text-gray-400">
+                  额外发送智能提取的完整正文（自动剔除导航、广告等干扰），长页面 token 消耗较大
+                </p>
+              </div>
+            </label>
           </div>
-        </label>
+        </div>
 
         {/* 悬浮窗管理 */}
         <div className="pt-2 border-t border-gray-200">

@@ -60,10 +60,14 @@ export default function ChatInput({ onOpenSettings }: Props) {
           <div className="mx-2 mt-2 rounded-lg bg-primary-50 border border-primary-100 px-2.5 py-1.5">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0 flex-1">
-                <p className="text-[10px] font-medium text-primary-700">已选中网页片段</p>
-                <p className="text-xs text-gray-600 line-clamp-2 mt-0.5">
-                  {pendingContext.selection}
+                <p className="text-[10px] font-medium text-primary-700">
+                  {pendingContext.selection ? '已选中网页片段' : '已附带当前页面'}
                 </p>
+                {pendingContext.selection && (
+                  <p className="text-xs text-gray-600 line-clamp-2 mt-0.5">
+                    {pendingContext.selection}
+                  </p>
+                )}
                 {pendingContext.title && (
                   <p className="text-[10px] text-gray-400 truncate mt-0.5">
                     来源: {pendingContext.title}
