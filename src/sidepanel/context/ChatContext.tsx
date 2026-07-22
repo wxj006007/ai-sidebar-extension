@@ -204,6 +204,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
 
     const handleMessage = (message: ExtensionMessage) => {
+      console.log('[SP] received from SW:', message.type);
       const convId = currentConversationIdRef.current;
 
       switch (message.type) {
@@ -369,6 +370,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       if (!portRef.current) {
         reconnectRef.current();
       }
+      console.log('[SP] sendMessage: port=', !!portRef.current, 'convId=', convId);
       portRef.current?.postMessage({
         type: MessageType.SEND_MESSAGE,
         payload: { text: text.trim(), context, history },

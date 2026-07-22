@@ -88,6 +88,7 @@ chrome.runtime.onConnect.addListener((port) => {
 });
 
 async function handleSidePanelMessage(message: ExtensionMessage, port: chrome.runtime.Port) {
+  console.log('[SW] received:', message.type);
   switch (message.type) {
     case MessageType.SEND_MESSAGE:
       await handleSendMessage(message.payload, port);
@@ -210,6 +211,7 @@ async function handleSendMessage(
   port: chrome.runtime.Port
 ) {
   const settings = await getSettings();
+  console.log('[SW] handleSendMessage settings:', { baseUrl: !!settings.baseUrl, apiKey: !!settings.apiKey, model: settings.model });
   if (!settings.baseUrl || !settings.apiKey || !settings.model) {
     postToPort(port, {
       type: MessageType.RECEIVE_REPLY_ERROR,
@@ -238,6 +240,7 @@ async function handleSendMessage(
       }),
       signal: currentAbort.signal,
     });
+    console.log('[SW] API response:', resp.status, resp.ok);
 
     if (!resp.ok || !resp.body) {
       const errText = await resp.text().catch(() => '');
@@ -345,9 +348,10 @@ function postToSidePanel(message: ExtensionMessage) {
 }
 
 function postToPort(port: chrome.runtime.Port, message: ExtensionMessage) {
+  console.log('[SW] postToPort:', message.type);
   try {
     port.postMessage(message);
-  } catch {
-    // 端口已断开，忽略
+  } catch (e) {
+    console.log('[SW] postToPort failed (port disconnected):', message.type, e);
   }
 }
