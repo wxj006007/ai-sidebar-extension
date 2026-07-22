@@ -15,10 +15,12 @@ export default function ChatInput({ onOpenSettings }: Props) {
   const pendingContext = state.pendingContext;
 
   useEffect(() => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto';
-      textareaRef.current.style.height = Math.min(textareaRef.current.scrollHeight, 120) + 'px';
-    }
+    const el = textareaRef.current;
+    if (!el) return;
+    // 先归零再测量：scrollHeight 始终 ≥ clientHeight，
+    // 用 'auto' 重置无法收缩到真实内容高度，导致输入前后高度不一致
+    el.style.height = '0px';
+    el.style.height = Math.min(el.scrollHeight, 120) + 'px';
   }, [text]);
 
   // 右键带上下文进来时自动聚焦输入框
@@ -35,10 +37,7 @@ export default function ChatInput({ onOpenSettings }: Props) {
     }
     if (!text.trim()) return;
     sendMessage(text);
-    setText('');
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto';
-    }
+    setText(''); // 高度由上面的 effect 统一归零重测，无需手动重置
   };
 
   const handleAttachPage = async () => {
