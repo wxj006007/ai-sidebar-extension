@@ -11,7 +11,7 @@ import {
   HistoryEntry,
   ExtensionMessage,
 } from '../../shared/types';
-import { STORAGE_KEYS, DEFAULT_SETTINGS } from '../../shared/constants';
+import { STORAGE_KEYS, DEFAULT_SETTINGS, SUMMARIZE_PAGE_PROMPT } from '../../shared/constants';
 import { buildUserContent } from '../../shared/context-format';
 
 interface ChatState {
@@ -36,7 +36,8 @@ type ChatAction =
   | { type: 'SET_GENERATION_STATUS'; status: GenerationStatus }
   | { type: 'SET_SETTINGS'; settings: Settings }
   | { type: 'SET_PENDING_CONTEXT'; context: PageContext | null }
-  | { type: 'LOAD_STATE'; state: Partial<ChatState> };
+  | { type: 'LOAD_STATE'; state: Partial<ChatState> }
+  | { type: 'MERGE_LOADED_CONVERSATIONS'; conversations: Conversation[] };
 
 const initialState: ChatState = {
   conversations: [],
@@ -141,6 +142,16 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case 'LOAD_STATE':
       return { ...state, ...action.state };
 
+    case 'MERGE_LOADED_CONVERSATIONS': {
+      // 加载期间已有本地活动（如右键总结触发的会话），去重后追加而非覆盖
+      const existingIds = new Set(state.conversations.map((c) => c.id));
+      const merged = [
+        ...state.conversations,
+        ...action.conversations.filter((c) => !existingIds.has(c.id)),
+      ];
+      return { ...state, conversations: merged };
+    }
+
     default:
       return state;
   }
@@ -154,6 +165,7 @@ interface ChatContextValue {
   createNewConversation: () => void;
   clearPendingContext: () => void;
   attachCurrentPage: () => Promise<boolean>;
+  summarizeCurrentPage: () => Promise<void>;
   saveSettings: (settings: Settings) => void;
   fetchModels: (baseUrl: string, apiKey: string) => Promise<{ models?: string[]; error?: string }>;
   testConnection: (baseUrl: string, apiKey: string) => Promise<{ ok: boolean; error?: string; modelCount?: number }>;
@@ -177,6 +189,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     currentConversationIdRef.current = state.currentConversationId;
   }, [state.currentConversationId]);
 
+  /** 技能触发入口（ref 供 port 消息回调使用，避免闭包过期） */
+  const runSummarizePageRef = useRef<(context: PageContext) => void>(() => {});
+  /** 最新 state 的引用，供异步回调（storage 加载）判断加载期间的本地活动 */
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+
   // 加载历史对话
   useEffect(() => {
     chrome.storage.local.get(
@@ -184,6 +204,14 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       (result: { [key: string]: any }) => {
         const conversations: Conversation[] = result[STORAGE_KEYS.CONVERSATIONS] || [];
         const currentId: string | null = result[STORAGE_KEYS.CURRENT_CONVERSATION] || null;
+        // 竞态防护：加载期间已有本地活动（如右键总结新建的会话与消息），
+        // storage 历史只能合并追加，不能覆盖
+        if (stateRef.current.conversations.length > 0) {
+          if (conversations.length > 0) {
+            dispatch({ type: 'MERGE_LOADED_CONVERSATIONS', conversations });
+          }
+          return;
+        }
         if (conversations.length > 0) {
           dispatch({
             type: 'LOAD_STATE',
@@ -217,6 +245,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       switch (message.type) {
         case MessageType.ASK_WITH_SELECTION: {
           dispatch({ type: 'SET_PENDING_CONTEXT', context: message.payload as PageContext });
+          break;
+        }
+
+        case MessageType.SUMMARIZE_PAGE: {
+          runSummarizePageRef.current(message.payload as PageContext);
           break;
         }
 
@@ -351,35 +384,47 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const sendMessage = useCallback(
-    (text: string) => {
-      const convId = state.currentConversationId;
-      const displayText = text.trim();
-      if (!convId || !displayText) return;
+  /**
+   * 发送主链路：用户消息入库（含 displayContent 分离）→ 更新标题 → 发给 background。
+   * 普通输入与技能（总结当前页）共用；apiText 应已包含烘焙的网页上下文。
+   */
+  const internalSend = useCallback(
+    (apiText: string, displayText?: string) => {
+      let convId = currentConversationIdRef.current;
+      if (!convId) {
+        // 面板刚打开、会话尚未加载完成（如右键总结首次触发）：立即补建
+        convId = uuidv4();
+        dispatch({
+          type: 'CREATE_CONVERSATION',
+          conversation: {
+            id: convId,
+            title: '新对话',
+            messages: [],
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          },
+        });
+      }
 
       // 取发送前的历史（不含本轮 user，不含流式占位）
-      const history: HistoryEntry[] = (currentConversation?.messages || [])
+      const conv = state.conversations.find((c) => c.id === convId);
+      const history: HistoryEntry[] = (conv?.messages || [])
         .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content && !m.isStreaming)
         .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }));
 
-      const context = state.pendingContext;
-      // 网页上下文在此烘焙进 API 文本：随历史固化，后续轮次持续可见
-      const apiText = context
-        ? buildUserContent(displayText, context, state.settings.pageContextMode)
-        : displayText;
-
+      const shown = displayText ?? apiText;
       const userMsg: ChatMessage = {
         id: uuidv4(),
         role: 'user',
         content: apiText,
-        ...(apiText !== displayText ? { displayContent: displayText } : {}),
+        ...(apiText !== shown ? { displayContent: shown } : {}),
         timestamp: Date.now(),
       };
       dispatch({ type: 'ADD_MESSAGE', conversationId: convId, message: userMsg });
 
-      // 首条消息更新对话标题（用用户原文而非拼接后的长文本）
-      if (currentConversation && currentConversation.messages.length === 0) {
-        const title = displayText.slice(0, 20) + (displayText.length > 20 ? '...' : '');
+      // 首条消息更新对话标题（用展示文本而非拼接后的长文本）
+      if (!conv || conv.messages.length === 0) {
+        const title = shown.slice(0, 20) + (shown.length > 20 ? '...' : '');
         dispatch({ type: 'RENAME_CONVERSATION', conversationId: convId, title });
       }
 
@@ -390,14 +435,74 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         type: MessageType.SEND_MESSAGE,
         payload: { text: apiText, history },
       });
+    },
+    [state.conversations]
+  );
+
+  const sendMessage = useCallback(
+    (text: string) => {
+      const displayText = text.trim();
+      if (!displayText) return;
+
+      const context = state.pendingContext;
+      // 网页上下文在此烘焙进 API 文本：随历史固化，后续轮次持续可见
+      const apiText = context
+        ? buildUserContent(displayText, context, state.settings.pageContextMode)
+        : displayText;
+
+      internalSend(apiText, displayText);
 
       // 清除待发送上下文
       if (context) {
         dispatch({ type: 'SET_PENDING_CONTEXT', context: null });
       }
     },
-    [state.currentConversationId, state.pendingContext, state.settings.pageContextMode, currentConversation]
+    [state.pendingContext, state.settings.pageContextMode, internalSend]
   );
+
+  /** 「总结当前页」技能：内置 prompt + 完整正文，气泡显示友好标题 */
+  const runSummarizePage = useCallback(
+    (context: PageContext) => {
+      if (state.generationStatus === 'generating') {
+        // 技能为程序触发（UI 无法拦截）：先停止当前生成，避免两条流混入同一消息
+        portRef.current?.postMessage({ type: MessageType.STOP_GENERATION });
+      }
+      const displayText = `总结当前页：《${context.title || '未命名页面'}》`;
+      const apiText = buildUserContent(
+        SUMMARIZE_PAGE_PROMPT,
+        { ...context, attachFullPage: true },
+        'full'
+      );
+      internalSend(apiText, displayText);
+    },
+    [state.generationStatus, internalSend]
+  );
+
+  useEffect(() => {
+    runSummarizePageRef.current = runSummarizePage;
+  }, [runSummarizePage]);
+
+  /** 空状态「总结当前页」按钮：先取当前标签页上下文，再触发技能 */
+  const summarizeCurrentPage = useCallback(async () => {
+    if (!portRef.current) {
+      reconnectRef.current();
+    }
+    const port = portRef.current;
+    if (!port) return;
+    const ctx = await new Promise<PageContext | null>((resolve) => {
+      const listener = (msg: ExtensionMessage) => {
+        if (msg.type === MessageType.TAB_CONTEXT_RESULT) {
+          port.onMessage.removeListener(listener);
+          resolve((msg.payload as PageContext | null) ?? null);
+        }
+      };
+      port.onMessage.addListener(listener);
+      port.postMessage({ type: MessageType.GET_TAB_CONTEXT });
+    });
+    if (ctx && (ctx.url || ctx.title)) {
+      runSummarizePage(ctx);
+    }
+  }, [runSummarizePage]);
 
   const stopGeneration = useCallback(() => {
     if (!portRef.current) {
@@ -515,6 +620,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         createNewConversation,
         clearPendingContext,
         attachCurrentPage,
+        summarizeCurrentPage,
         saveSettings,
         fetchModels,
         testConnection,

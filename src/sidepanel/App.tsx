@@ -14,7 +14,7 @@ const statusDot: Record<ConnectionStatus, { color: string; label: string }> = {
 };
 
 function EmptyState({ onOpenSettings }: { onOpenSettings: () => void }) {
-  const { isConfigured } = useChat();
+  const { isConfigured, summarizeCurrentPage } = useChat();
   return (
     <div className="flex-1 flex flex-col items-center justify-center text-center px-6">
       <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-primary-500 to-violet-500 flex items-center justify-center mb-3 shadow-sm">
@@ -28,7 +28,17 @@ function EmptyState({ onOpenSettings }: { onOpenSettings: () => void }) {
           ? '输入消息开始对话，或选中网页文字后右键"问 AI"'
           : '配置 API 后即可开始对话'}
       </p>
-      {!isConfigured && (
+      {isConfigured ? (
+        <button
+          onClick={summarizeCurrentPage}
+          className="mt-3 px-3 py-1.5 text-xs font-medium text-primary-600 bg-primary-50 hover:bg-primary-100 rounded-lg transition-colors flex items-center gap-1.5"
+        >
+          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+          </svg>
+          总结当前页
+        </button>
+      ) : (
         <button
           onClick={onOpenSettings}
           className="mt-3 px-3 py-1.5 text-xs font-medium text-primary-600 bg-primary-50 hover:bg-primary-100 rounded-lg transition-colors"
