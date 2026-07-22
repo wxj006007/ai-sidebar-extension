@@ -69,6 +69,8 @@ chrome.action.onClicked.addListener(async (tab) => {
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'sidepanel') return;
   sidePanelPort = port;
+  // 通知所有 content script：side panel 已打开，隐藏 FAB
+  chrome.storage.local.set({ side_panel_open: true });
 
   port.onMessage.addListener((message: ExtensionMessage) =>
     handleSidePanelMessage(message, port)
@@ -78,6 +80,8 @@ chrome.runtime.onConnect.addListener((port) => {
     if (sidePanelPort === port) {
       sidePanelPort = null;
     }
+    // 通知所有 content script：side panel 已关闭，恢复 FAB
+    chrome.storage.local.set({ side_panel_open: false });
   });
 
   // 若有缓存的右键上下文，连接建立后下发

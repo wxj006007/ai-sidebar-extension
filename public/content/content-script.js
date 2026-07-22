@@ -1,12 +1,11 @@
-// Content Script：网页上下文采集 + 悬浮按钮（FAB）快速启动侧边栏
+// Content Script：网页上下文采集 + 右侧极简触发条（FAB）快速打开侧边栏
 // 作为自包含 IIFE 脚本部署（MV3 content_scripts 不支持 ES module）。
 // 注意：PAGE_TEXT_MAX_LENGTH 需与 src/shared/constants.ts 保持一致（当前 2000）。
 (function () {
   'use strict';
 
   var PAGE_TEXT_MAX_LENGTH = 2000;
-  var FAB_POSITION_KEY = 'fab_position';
-  var DRAG_THRESHOLD = 5; // px
+  var SIDE_PANEL_OPEN_KEY = 'side_panel_open';
 
   // ---------------------------------------------------------------------------
   // 1) 网页上下文采集
@@ -41,59 +40,52 @@
   });
 
   // ---------------------------------------------------------------------------
-  // 2) FAB 悬浮按钮（仅顶层 frame 注入）
+  // 2) 右侧极简触发条（仅顶层 frame 注入）
   // ---------------------------------------------------------------------------
   if (window.top !== window.self) return;
 
   var host = null;
   var fab = null;
-
-  function applyPosition(pos) {
-    if (!host || !pos) return;
-    if (typeof pos.right === 'number') {
-      host.style.right = pos.right + 'px';
-      host.style.left = 'auto';
-    }
-    if (typeof pos.bottom === 'number') {
-      host.style.bottom = pos.bottom + 'px';
-      host.style.top = 'auto';
-    }
-    if (typeof pos.left === 'number') {
-      host.style.left = pos.left + 'px';
-      host.style.right = 'auto';
-    }
-    if (typeof pos.top === 'number') {
-      host.style.top = pos.top + 'px';
-      host.style.bottom = 'auto';
-    }
-  }
+  var hidden = false; // side panel 打开时隐藏
 
   function createFAB() {
-    if (host && document.body && document.body.contains(host)) return;
+    // 清理旧实例
+    if (host && host.parentNode) {
+      host.parentNode.removeChild(host);
+    }
+    host = null;
+    fab = null;
+
     if (!document.body) return;
 
     host = document.createElement('div');
     host.id = '__ai_sidebar_fab_host__';
-    // all: initial 隔离继承样式；fixed 定位；最高 z-index
     host.style.cssText =
-      'all: initial; position: fixed; z-index: 2147483647; right: 24px; bottom: 24px;';
+      'all: initial; position: fixed; z-index: 2147483647;' +
+      'right: 0; top: 50%; transform: translateY(-50%);' +
+      'transition: opacity 0.2s;';
 
     var shadow = host.attachShadow({ mode: 'closed' });
     shadow.innerHTML =
       '<style>' +
       '.fab {' +
-      '  width: 48px; height: 48px;' +
-      '  border-radius: 50%;' +
-      '  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);' +
-      '  box-shadow: 0 4px 12px rgba(99, 102, 241, 0.4);' +
+      '  width: 22px; height: 48px;' +
+      '  border-radius: 10px 0 0 10px;' +
+      '  background: linear-gradient(135deg, rgba(99,102,241,0.88), rgba(139,92,246,0.88));' +
+      '  box-shadow: -2px 2px 8px rgba(0,0,0,0.12);' +
       '  cursor: pointer;' +
       '  display: flex; align-items: center; justify-content: center;' +
-      '  transition: transform 0.15s, box-shadow 0.15s;' +
-      '  user-select: none;' +
+      '  transition: width 0.2s, background 0.2s, box-shadow 0.2s;' +
+      '  user-select: none; -webkit-user-select: none;' +
+      '  overflow: hidden;' +
       '}' +
-      '.fab:hover { transform: scale(1.08); box-shadow: 0 6px 16px rgba(99, 102, 241, 0.5); }' +
+      '.fab:hover {' +
+      '  width: 30px;' +
+      '  background: linear-gradient(135deg, rgba(99,102,241,1), rgba(139,92,246,1));' +
+      '  box-shadow: -3px 3px 12px rgba(99,102,241,0.25);' +
+      '}' +
       '.fab:active { transform: scale(0.95); }' +
-      '.fab svg { width: 22px; height: 22px; color: #fff; }' +
+      '.fab svg { width: 13px; height: 13px; color: #fff; flex-shrink: 0; }' +
       '</style>' +
       '<div class="fab" title="打开 AI 侧边栏">' +
       '<svg fill="none" viewBox="0 0 24 24" stroke="currentColor">' +
@@ -105,77 +97,7 @@
     document.body.appendChild(host);
     fab = shadow.querySelector('.fab');
 
-    // 恢复上次位置
-    try {
-      chrome.storage.local.get([FAB_POSITION_KEY], function (result) {
-        if (result && result[FAB_POSITION_KEY]) {
-          applyPosition(result[FAB_POSITION_KEY]);
-        }
-      });
-    } catch (e) {
-      // storage 不可用时忽略
-    }
-
-    bindFABEvents();
-  }
-
-  function bindFABEvents() {
-    if (!fab || !host) return;
-
-    var dragging = false;
-    var moved = false;
-    var startX = 0;
-    var startY = 0;
-    var startRect = null;
-
-    fab.addEventListener('mousedown', function (e) {
-      dragging = true;
-      moved = false;
-      startX = e.clientX;
-      startY = e.clientY;
-      startRect = host.getBoundingClientRect();
-      e.preventDefault();
-    });
-
-    document.addEventListener('mousemove', function (e) {
-      if (!dragging) return;
-      var dx = e.clientX - startX;
-      var dy = e.clientY - startY;
-      if (Math.abs(dx) > DRAG_THRESHOLD || Math.abs(dy) > DRAG_THRESHOLD) {
-        moved = true;
-      }
-      var newLeft = startRect.left + dx;
-      var newTop = startRect.top + dy;
-      // 约束在视口内
-      newLeft = Math.max(0, Math.min(window.innerWidth - startRect.width, newLeft));
-      newTop = Math.max(0, Math.min(window.innerHeight - startRect.height, newTop));
-      host.style.left = newLeft + 'px';
-      host.style.top = newTop + 'px';
-      host.style.right = 'auto';
-      host.style.bottom = 'auto';
-    });
-
-    document.addEventListener('mouseup', function () {
-      if (!dragging) return;
-      dragging = false;
-      if (moved) {
-        var rect = host.getBoundingClientRect();
-        try {
-          chrome.storage.local.set({
-            fab_position: { left: rect.left, top: rect.top },
-          });
-        } catch (e) {
-          // 忽略
-        }
-      }
-    });
-
     fab.addEventListener('click', function (e) {
-      // 拖动后松手触发的 click 不响应
-      if (moved) {
-        moved = false;
-        return;
-      }
       e.preventDefault();
       e.stopPropagation();
       try {
@@ -184,9 +106,49 @@
         // 扩展被重载等场景下 sendMessage 可能失败，静默
       }
     });
+
+    // 检查初始状态：side panel 可能已经打开
+    try {
+      chrome.storage.local.get([SIDE_PANEL_OPEN_KEY], function (result) {
+        if (result && result[SIDE_PANEL_OPEN_KEY] === true) {
+          hideFAB();
+        }
+      });
+    } catch (e) {
+      // storage 不可用时忽略
+    }
   }
 
-  // 初次注入
+  function hideFAB() {
+    hidden = true;
+    if (host) host.style.opacity = '0';
+    setTimeout(function () {
+      if (hidden && host) host.style.display = 'none';
+    }, 200);
+  }
+
+  function showFAB() {
+    hidden = false;
+    if (host) {
+      host.style.display = '';
+      host.style.opacity = '1';
+    }
+  }
+
+  // 监听 side panel 状态变化（由 background 在 port connect/disconnect 时写入）
+  chrome.storage.onChanged.addListener(function (changes, area) {
+    if (area !== 'local') return;
+    if (!changes[SIDE_PANEL_OPEN_KEY]) return;
+    if (changes[SIDE_PANEL_OPEN_KEY].newValue === true) {
+      hideFAB();
+    } else {
+      showFAB();
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // 3) 初始注入 + DOM 变化恢复
+  // ---------------------------------------------------------------------------
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', createFAB);
   } else {
@@ -199,12 +161,17 @@
       setTimeout(setupObserver, 100);
       return;
     }
+    // 观察 documentElement（body被整体替换时也能感知）
     var observer = new MutationObserver(function () {
-      if (!host || !document.body.contains(host)) {
+      if (!host || !document.body || !document.body.contains(host)) {
         createFAB();
+        if (hidden) hideFAB(); // 恢复隐藏状态
       }
     });
-    observer.observe(document.body, { childList: true });
+    observer.observe(document.documentElement, { childList: true });
+    if (document.body) {
+      observer.observe(document.body, { childList: true });
+    }
   }
   setupObserver();
 })();
