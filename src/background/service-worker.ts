@@ -74,7 +74,10 @@ chrome.runtime.onConnect.addListener((port) => {
     handleSidePanelMessage(message, port)
   );
   port.onDisconnect.addListener(() => {
-    sidePanelPort = null;
+    // 仅当断开的就是当前端口时才置空，避免重连后旧端口的 onDisconnect 把新端口引用覆盖掉
+    if (sidePanelPort === port) {
+      sidePanelPort = null;
+    }
   });
 
   // 若有缓存的右键上下文，连接建立后下发
@@ -87,7 +90,7 @@ chrome.runtime.onConnect.addListener((port) => {
 async function handleSidePanelMessage(message: ExtensionMessage, port: chrome.runtime.Port) {
   switch (message.type) {
     case MessageType.SEND_MESSAGE:
-      await handleSendMessage(message.payload);
+      await handleSendMessage(message.payload, port);
       break;
 
     case MessageType.STOP_GENERATION:
@@ -202,14 +205,13 @@ async function fetchModels(
 // ---------------------------------------------------------------------------
 // 发送消息 + SSE 流式
 // ---------------------------------------------------------------------------
-async function handleSendMessage(payload: {
-  text: string;
-  context?: PageContext;
-  history?: HistoryEntry[];
-}) {
+async function handleSendMessage(
+  payload: { text: string; context?: PageContext; history?: HistoryEntry[] },
+  port: chrome.runtime.Port
+) {
   const settings = await getSettings();
   if (!settings.baseUrl || !settings.apiKey || !settings.model) {
-    postToSidePanel({
+    postToPort(port, {
       type: MessageType.RECEIVE_REPLY_ERROR,
       payload: { message: '请先在设置中配置 base_url / api_key / model' },
     });
@@ -239,7 +241,7 @@ async function handleSendMessage(payload: {
 
     if (!resp.ok || !resp.body) {
       const errText = await resp.text().catch(() => '');
-      postToSidePanel({
+      postToPort(port, {
         type: MessageType.RECEIVE_REPLY_ERROR,
         payload: { message: `API 错误 ${resp.status}: ${errText.slice(0, 300)}` },
       });
@@ -261,7 +263,7 @@ async function handleSendMessage(payload: {
         if (!trimmed || !trimmed.startsWith('data:')) continue;
         const data = trimmed.slice(5).trim();
         if (data === '[DONE]') {
-          postToSidePanel({ type: MessageType.RECEIVE_REPLY_DONE, payload: { content: full } });
+          postToPort(port, { type: MessageType.RECEIVE_REPLY_DONE, payload: { content: full } });
           return;
         }
         try {
@@ -269,7 +271,7 @@ async function handleSendMessage(payload: {
           const delta: string = json?.choices?.[0]?.delta?.content || '';
           if (delta) {
             full += delta;
-            postToSidePanel({
+            postToPort(port, {
               type: MessageType.RECEIVE_REPLY_CHUNK,
               payload: { content: full, done: false },
             });
@@ -280,13 +282,13 @@ async function handleSendMessage(payload: {
       }
     }
     // 流自然结束（未收到 [DONE]）
-    postToSidePanel({ type: MessageType.RECEIVE_REPLY_DONE, payload: { content: full } });
+    postToPort(port, { type: MessageType.RECEIVE_REPLY_DONE, payload: { content: full } });
   } catch (e: any) {
     if (e?.name === 'AbortError') {
       // 用户主动停止：以已累积内容作为最终结果
-      postToSidePanel({ type: MessageType.RECEIVE_REPLY_DONE, payload: { content: full } });
+      postToPort(port, { type: MessageType.RECEIVE_REPLY_DONE, payload: { content: full } });
     } else {
-      postToSidePanel({
+      postToPort(port, {
         type: MessageType.RECEIVE_REPLY_ERROR,
         payload: { message: e?.message || '请求失败' },
       });
@@ -339,5 +341,13 @@ function postToSidePanel(message: ExtensionMessage) {
     sidePanelPort.postMessage(message);
   } catch {
     sidePanelPort = null;
+  }
+}
+
+function postToPort(port: chrome.runtime.Port, message: ExtensionMessage) {
+  try {
+    port.postMessage(message);
+  } catch {
+    // 端口已断开，忽略
   }
 }
