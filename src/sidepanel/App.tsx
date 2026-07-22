@@ -73,8 +73,16 @@ function ChatArea({ onOpenSettings }: { onOpenSettings: () => void }) {
   );
 }
 
-function Header({ onOpenSettings }: { onOpenSettings: () => void }) {
-  const { state, createNewConversation } = useChat();
+function Header({
+  view,
+  onToggleSettings,
+  onNewChat,
+}: {
+  view: 'chat' | 'settings';
+  onToggleSettings: () => void;
+  onNewChat: () => void;
+}) {
+  const { state } = useChat();
   const currentTitle =
     state.conversations.find((c) => c.id === state.currentConversationId)?.title || '新对话';
   const dot = statusDot[state.connectionStatus];
@@ -85,12 +93,12 @@ function Header({ onOpenSettings }: { onOpenSettings: () => void }) {
       <div className="flex items-center gap-1.5 min-w-0 flex-1 justify-center">
         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dot.color}`} title={dot.label} />
         <h1 className="text-[13px] font-medium text-gray-700 truncate" title={currentTitle}>
-          {currentTitle}
+          {view === 'settings' ? '设置' : currentTitle}
         </h1>
       </div>
       <div className="flex items-center gap-0.5 shrink-0">
         <button
-          onClick={createNewConversation}
+          onClick={onNewChat}
           className="p-1.5 text-gray-500 hover:text-primary-600 hover:bg-primary-50 rounded-lg transition-colors"
           title="新建对话"
         >
@@ -99,9 +107,13 @@ function Header({ onOpenSettings }: { onOpenSettings: () => void }) {
           </svg>
         </button>
         <button
-          onClick={onOpenSettings}
-          className="p-1.5 text-gray-500 hover:text-primary-600 hover:bg-primary-50 rounded-lg transition-colors"
-          title="设置"
+          onClick={onToggleSettings}
+          className={`p-1.5 rounded-lg transition-colors ${
+            view === 'settings'
+              ? 'text-primary-600 bg-primary-50'
+              : 'text-gray-500 hover:text-primary-600 hover:bg-primary-50'
+          }`}
+          title={view === 'settings' ? '返回对话' : '设置'}
         >
           <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path
@@ -120,10 +132,20 @@ function Header({ onOpenSettings }: { onOpenSettings: () => void }) {
 
 function SidebarShell() {
   const [view, setView] = useState<'chat' | 'settings'>('chat');
+  const { createNewConversation } = useChat();
+
+  const handleNewChat = () => {
+    createNewConversation();
+    setView('chat'); // 无论当前在哪个页面，新建对话后都直接进入对话页
+  };
 
   return (
     <div className="h-full flex flex-col bg-gray-50">
-      <Header onOpenSettings={() => setView('settings')} />
+      <Header
+        view={view}
+        onToggleSettings={() => setView((v) => (v === 'settings' ? 'chat' : 'settings'))}
+        onNewChat={handleNewChat}
+      />
       {view === 'settings' ? (
         <SettingsPanel onClose={() => setView('chat')} />
       ) : (
