@@ -88,7 +88,6 @@ chrome.runtime.onConnect.addListener((port) => {
 });
 
 async function handleSidePanelMessage(message: ExtensionMessage, port: chrome.runtime.Port) {
-  console.log('[SW] received:', message.type);
   switch (message.type) {
     case MessageType.SEND_MESSAGE:
       await handleSendMessage(message.payload, port);
@@ -211,16 +210,13 @@ async function handleSendMessage(
   port: chrome.runtime.Port
 ) {
   const settings = await getSettings();
-  console.log('[SW] settings: baseUrl=' + (settings.baseUrl || '(空)') + ' apiKey=' + (settings.apiKey ? '(已填)' : '(空)') + ' model=' + JSON.stringify(settings.model));
   if (!settings.baseUrl || !settings.apiKey || !settings.model) {
-    console.log('[SW] 配置不完整，发送错误提示');
     postToPort(port, {
       type: MessageType.RECEIVE_REPLY_ERROR,
       payload: { message: '请先在设置中配置 base_url / api_key / model' },
     });
     return;
   }
-  console.log('[SW] 配置完整，开始请求 API');
 
   const messages = buildMessages(payload.text, payload.context, payload.history, settings);
   const url = `${settings.baseUrl.replace(/\/+$/, '')}/chat/completions`;
@@ -229,7 +225,6 @@ async function handleSendMessage(
   let full = '';
 
   try {
-    console.log('[SW] fetch:', url);
     const resp = await fetch(url, {
       method: 'POST',
       headers: {
@@ -243,7 +238,6 @@ async function handleSendMessage(
       }),
       signal: currentAbort.signal,
     });
-    console.log('[SW] API response:', resp.status, resp.ok);
 
     if (!resp.ok || !resp.body) {
       const errText = await resp.text().catch(() => '');
@@ -290,7 +284,6 @@ async function handleSendMessage(
     // 流自然结束（未收到 [DONE]）
     postToPort(port, { type: MessageType.RECEIVE_REPLY_DONE, payload: { content: full } });
   } catch (e: any) {
-    console.log('[SW] fetch 异常:', e?.name, e?.message);
     if (e?.name === 'AbortError') {
       // 用户主动停止：以已累积内容作为最终结果
       postToPort(port, { type: MessageType.RECEIVE_REPLY_DONE, payload: { content: full } });
@@ -352,10 +345,9 @@ function postToSidePanel(message: ExtensionMessage) {
 }
 
 function postToPort(port: chrome.runtime.Port, message: ExtensionMessage) {
-  console.log('[SW] postToPort:', message.type);
   try {
     port.postMessage(message);
-  } catch (e) {
-    console.log('[SW] postToPort failed (port disconnected):', message.type, e);
+  } catch {
+    // 端口已断开，忽略
   }
 }
