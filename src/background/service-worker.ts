@@ -18,6 +18,20 @@ chrome.runtime.onInstalled.addListener(() => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// 来自 Content Script（FAB）的一次性消息：打开侧边栏
+// Chrome 116+ 起，content script 在用户手势内 sendMessage 到 background
+// 调 sidePanel.open() 是被支持的（手势经消息往返保留）。
+// ---------------------------------------------------------------------------
+chrome.runtime.onMessage.addListener((message, sender) => {
+  if (message?.type === MessageType.OPEN_SIDEPANEL && sender.tab?.windowId != null) {
+    chrome.sidePanel.open({ windowId: sender.tab.windowId }).catch(() => {
+      // 手势未保留时静默失败；用户仍可点工具栏图标打开
+    });
+  }
+  return false;
+});
+
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== CONTEXT_MENU_ID || !tab?.windowId) return;
 
@@ -80,9 +94,15 @@ async function handleSidePanelMessage(message: ExtensionMessage, port: chrome.ru
       currentAbort?.abort();
       break;
 
-    case MessageType.CHECK_STATUS:
-      postToSidePanel({ type: MessageType.STATUS_UPDATE, payload: { status: 'connected' } });
+    case MessageType.CHECK_STATUS: {
+      const settings = await getSettings();
+      const ready = !!(settings.baseUrl && settings.apiKey && settings.model);
+      postToSidePanel({
+        type: MessageType.STATUS_UPDATE,
+        payload: { status: ready ? 'ready' : 'unconfigured' },
+      });
       break;
+    }
 
     case MessageType.GET_SETTINGS: {
       const settings = await getSettings();
@@ -94,12 +114,40 @@ async function handleSidePanelMessage(message: ExtensionMessage, port: chrome.ru
       const settings: Settings = { ...DEFAULT_SETTINGS, ...(message.payload || {}) };
       await saveSettings(settings);
       port.postMessage({ type: MessageType.SETTINGS_UPDATED, payload: settings });
+      // 保存后重新评估就绪状态
+      const ready = !!(settings.baseUrl && settings.apiKey && settings.model);
+      postToSidePanel({
+        type: MessageType.STATUS_UPDATE,
+        payload: { status: ready ? 'ready' : 'unconfigured' },
+      });
       break;
     }
 
     case MessageType.FETCH_MODELS: {
       const { baseUrl, apiKey } = message.payload || {};
       const result = await fetchModels(baseUrl, apiKey);
+      port.postMessage({ type: MessageType.MODELS_RESULT, payload: result });
+      break;
+    }
+
+    case MessageType.TEST_CONNECTION: {
+      const { baseUrl, apiKey } = message.payload || {};
+      const result = await fetchModels(baseUrl, apiKey);
+      if (result.error) {
+        postToSidePanel({
+          type: MessageType.STATUS_UPDATE,
+          payload: { status: 'error', message: result.error },
+        });
+      } else {
+        postToSidePanel({
+          type: MessageType.STATUS_UPDATE,
+          payload: {
+            status: 'connected',
+            message: result.models?.length ? `可用 ${result.models.length} 个模型` : '连接正常',
+          },
+        });
+      }
+      // 把测试结果一并回给设置页展示
       port.postMessage({ type: MessageType.MODELS_RESULT, payload: result });
       break;
     }
@@ -112,7 +160,16 @@ async function handleSidePanelMessage(message: ExtensionMessage, port: chrome.ru
 async function getSettings(): Promise<Settings> {
   return new Promise((resolve) => {
     chrome.storage.local.get([STORAGE_KEYS.SETTINGS], (result) => {
-      resolve({ ...DEFAULT_SETTINGS, ...(result[STORAGE_KEYS.SETTINGS] || {}) });
+      const settings: Settings = {
+        ...DEFAULT_SETTINGS,
+        ...(result[STORAGE_KEYS.SETTINGS] || {}),
+      };
+      // 迁移：旧数据没有 savedModels，或激活模型不在 savedModels 中 → 自动补入
+      if (!Array.isArray(settings.savedModels)) settings.savedModels = [];
+      if (settings.model && !settings.savedModels.includes(settings.model)) {
+        settings.savedModels = [...settings.savedModels, settings.model];
+      }
+      resolve(settings);
     });
   });
 }

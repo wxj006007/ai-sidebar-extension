@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "在侧边栏中与 AI 对话",
   "permissions": ["sidePanel", "activeTab", "storage", "tabs", "contextMenus"],
+  "host_permissions": ["<all_urls>"],
   "side_panel": {
     "default_path": "src/sidepanel/index.html"
   },

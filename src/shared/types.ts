@@ -14,7 +14,11 @@ export interface Conversation {
   updatedAt: number;
 }
 
-export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
+export type ConnectionStatus =
+  | 'unconfigured'   // 配置未填齐
+  | 'ready'          // 配置已填齐，但未验证可达
+  | 'connected'      // 测试通过 / 最近一次请求成功
+  | 'error';         // 测试或最近一次请求失败
 export type GenerationStatus = 'idle' | 'generating' | 'stopping';
 
 /** 网页上下文：右键"问 AI"时采集，随消息一起发给后端 */
@@ -29,8 +33,9 @@ export interface PageContext {
 export interface Settings {
   baseUrl: string;
   apiKey: string;
-  model: string;
+  model: string;            // 当前激活模型（应为 savedModels 之一，或空）
   includePageText: boolean;  // 是否附带页面正文摘要
+  savedModels: string[];    // 用户收藏的模型列表（持久化、可删）
 }
 
 /** 历史消息（发给后端拼 OpenAI messages 用） */
@@ -53,6 +58,7 @@ export enum MessageType {
   GET_SETTINGS = 'GET_SETTINGS',
   SAVE_SETTINGS = 'SAVE_SETTINGS',        // payload: Settings
   FETCH_MODELS = 'FETCH_MODELS',          // payload: { baseUrl, apiKey }
+  TEST_CONNECTION = 'TEST_CONNECTION',    // payload: { baseUrl, apiKey }
 
   // Background -> Side Panel
   RECEIVE_REPLY_CHUNK = 'RECEIVE_REPLY_CHUNK',    // payload: { content, done }
@@ -68,6 +74,7 @@ export enum MessageType {
 
   // Content Script -> Background
   PAGE_CONTEXT_RESULT = 'PAGE_CONTEXT_RESULT',    // payload: PageContext
+  OPEN_SIDEPANEL = 'OPEN_SIDEPANEL',              // FAB 点击触发
 
   // Internal
   PING = 'PING',

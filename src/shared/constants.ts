@@ -13,6 +13,7 @@ export const DEFAULT_SETTINGS: Settings = {
   apiKey: '',
   model: '',
   includePageText: false,
+  savedModels: [],
 };
 
 export const CONTEXT_MENU_ID = 'ask-ai';

@@ -40,7 +40,7 @@ type ChatAction =
 const initialState: ChatState = {
   conversations: [],
   currentConversationId: null,
-  connectionStatus: 'disconnected',
+  connectionStatus: 'unconfigured',
   generationStatus: 'idle',
   settings: DEFAULT_SETTINGS,
   pendingContext: null,
@@ -148,6 +148,7 @@ interface ChatContextValue {
   clearPendingContext: () => void;
   saveSettings: (settings: Settings) => void;
   fetchModels: (baseUrl: string, apiKey: string) => Promise<{ models?: string[]; error?: string }>;
+  testConnection: (baseUrl: string, apiKey: string) => Promise<{ models?: string[]; error?: string }>;
   currentConversation: Conversation | null;
   isConfigured: boolean;
 }
@@ -157,6 +158,7 @@ const ChatContext = createContext<ChatContextValue | null>(null);
 export function ChatProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(chatReducer, initialState);
   const portRef = useRef<chrome.runtime.Port | null>(null);
+  const reconnectRef = useRef<() => void>(() => {});
   const currentAssistantMessageIdRef = useRef<string | null>(null);
   const currentConversationIdRef = useRef<string | null>(null);
 
@@ -197,12 +199,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     }
   }, [state.conversations, state.currentConversationId]);
 
-  // 连接 background
+  // 连接 background（含自动重连）
   useEffect(() => {
-    const port = chrome.runtime.connect({ name: 'sidepanel' });
-    portRef.current = port;
+    let cancelled = false;
 
-    port.onMessage.addListener((message: ExtensionMessage) => {
+    const handleMessage = (message: ExtensionMessage) => {
       const convId = currentConversationIdRef.current;
 
       switch (message.type) {
@@ -294,9 +295,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         case MessageType.STATUS_UPDATE: {
           dispatch({
             type: 'SET_CONNECTION_STATUS',
-            status:
-              message.payload?.status ||
-              (message.payload?.connected ? 'connected' : 'disconnected'),
+            status: message.payload?.status || 'unconfigured',
           });
           break;
         }
@@ -306,18 +305,38 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           break;
         }
       }
-    });
+    };
 
-    // 拉取初始设置 + 连接状态
-    port.postMessage({ type: MessageType.GET_SETTINGS });
-    port.postMessage({ type: MessageType.CHECK_STATUS });
+    const connectPort = () => {
+      const port = chrome.runtime.connect({ name: 'sidepanel' });
+      portRef.current = port;
 
-    port.onDisconnect.addListener(() => {
-      portRef.current = null;
-    });
+      port.onMessage.addListener(handleMessage);
+
+      port.onDisconnect.addListener(() => {
+        portRef.current = null;
+        if (!cancelled) {
+          // Service worker 被 Chrome 杀掉后自动重连（connect 会唤醒 SW）
+          setTimeout(connectPort, 100);
+        }
+      });
+
+      // 重新拉取设置 + 连接状态
+      port.postMessage({ type: MessageType.GET_SETTINGS });
+      port.postMessage({ type: MessageType.CHECK_STATUS });
+    };
+
+    reconnectRef.current = () => {
+      if (!portRef.current && !cancelled) {
+        connectPort();
+      }
+    };
+
+    connectPort();
 
     return () => {
-      port.disconnect();
+      cancelled = true;
+      portRef.current?.disconnect();
     };
   }, []);
 
@@ -347,6 +366,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         dispatch({ type: 'RENAME_CONVERSATION', conversationId: convId, title });
       }
 
+      if (!portRef.current) {
+        reconnectRef.current();
+      }
       portRef.current?.postMessage({
         type: MessageType.SEND_MESSAGE,
         payload: { text: text.trim(), context, history },
@@ -361,6 +383,9 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   );
 
   const stopGeneration = useCallback(() => {
+    if (!portRef.current) {
+      reconnectRef.current();
+    }
     portRef.current?.postMessage({ type: MessageType.STOP_GENERATION });
     dispatch({ type: 'SET_GENERATION_STATUS', status: 'stopping' });
   }, []);
@@ -381,11 +406,17 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const saveSettings = useCallback((settings: Settings) => {
+    if (!portRef.current) {
+      reconnectRef.current();
+    }
     portRef.current?.postMessage({ type: MessageType.SAVE_SETTINGS, payload: settings });
   }, []);
 
   const fetchModels = useCallback((baseUrl: string, apiKey: string) => {
     return new Promise<{ models?: string[]; error?: string }>((resolve) => {
+      if (!portRef.current) {
+        reconnectRef.current();
+      }
       const port = portRef.current;
       if (!port) {
         resolve({ error: '未连接到 background' });
@@ -399,6 +430,27 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       };
       port.onMessage.addListener(listener);
       port.postMessage({ type: MessageType.FETCH_MODELS, payload: { baseUrl, apiKey } });
+    });
+  }, []);
+
+  const testConnection = useCallback((baseUrl: string, apiKey: string) => {
+    return new Promise<{ models?: string[]; error?: string }>((resolve) => {
+      if (!portRef.current) {
+        reconnectRef.current();
+      }
+      const port = portRef.current;
+      if (!port) {
+        resolve({ error: '未连接到 background' });
+        return;
+      }
+      const listener = (msg: ExtensionMessage) => {
+        if (msg.type === MessageType.MODELS_RESULT) {
+          port.onMessage.removeListener(listener);
+          resolve(msg.payload as { models?: string[]; error?: string });
+        }
+      };
+      port.onMessage.addListener(listener);
+      port.postMessage({ type: MessageType.TEST_CONNECTION, payload: { baseUrl, apiKey } });
     });
   }, []);
 
@@ -419,6 +471,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         clearPendingContext,
         saveSettings,
         fetchModels,
+        testConnection,
         currentConversation,
         isConfigured,
       }}

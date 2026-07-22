@@ -5,6 +5,7 @@ import ChatMessageBubble from './components/ChatMessage';
 import ChatInput from './components/ChatInput';
 import ConversationList from './components/ConversationList';
 import SettingsPanel from './components/SettingsPanel';
+import ModelSwitcher from './components/ModelSwitcher';
 
 function ChatArea() {
   const { currentConversation, isConfigured } = useChat();
@@ -48,10 +49,15 @@ function Header({ onOpenSettings }: { onOpenSettings: () => void }) {
     state.conversations.find((c) => c.id === state.currentConversationId)?.title || 'AI Sidebar';
 
   return (
-    <div className="flex items-center justify-between px-4 py-3 bg-white border-b border-gray-200">
+    <div className="flex items-center justify-between px-4 py-3 bg-white border-b border-gray-200 gap-2">
       <ConversationList />
-      <h1 className="text-sm font-semibold text-gray-800 truncate max-w-[120px]">{currentTitle}</h1>
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-2 min-w-0 flex-1 justify-center">
+        <ModelSwitcher onOpenSettings={onOpenSettings} />
+        <h1 className="text-sm font-semibold text-gray-800 truncate max-w-[100px]" title={currentTitle}>
+          {currentTitle}
+        </h1>
+      </div>
+      <div className="flex items-center gap-1 shrink-0">
         <button
           onClick={onOpenSettings}
           className="p-1.5 text-gray-500 hover:text-primary-600 hover:bg-primary-50 rounded-lg transition-colors"
