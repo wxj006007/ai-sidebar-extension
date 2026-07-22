@@ -11,7 +11,7 @@ import {
   HistoryEntry,
   ExtensionMessage,
 } from '../../shared/types';
-import { STORAGE_KEYS, DEFAULT_SETTINGS, SUMMARIZE_PAGE_PROMPT } from '../../shared/constants';
+import { STORAGE_KEYS, DEFAULT_SETTINGS, SUMMARIZE_PAGE_PROMPT, HISTORY_RECENT_MESSAGES } from '../../shared/constants';
 import { buildUserContent } from '../../shared/context-format';
 
 interface ChatState {
@@ -406,11 +406,24 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         });
       }
 
-      // 取发送前的历史（不含本轮 user，不含流式占位）
+      // 取发送前的历史（不含本轮 user，不含流式占位，不含错误提示消息）
       const conv = state.conversations.find((c) => c.id === convId);
-      const history: HistoryEntry[] = (conv?.messages || [])
-        .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content && !m.isStreaming)
-        .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }));
+      const usable = (conv?.messages || []).filter(
+        (m) =>
+          (m.role === 'user' || m.role === 'assistant') &&
+          m.content &&
+          !m.isStreaming &&
+          !m.content.startsWith('⚠️')
+      );
+      // 滑动窗口：首轮问答（通常携带网页上下文）始终保留 + 最近 N 条
+      const windowed =
+        usable.length > HISTORY_RECENT_MESSAGES + 2
+          ? [usable[0], usable[1], ...usable.slice(-HISTORY_RECENT_MESSAGES)]
+          : usable;
+      const history: HistoryEntry[] = windowed.map((m) => ({
+        role: m.role as 'user' | 'assistant',
+        content: m.content,
+      }));
 
       const shown = displayText ?? apiText;
       const userMsg: ChatMessage = {

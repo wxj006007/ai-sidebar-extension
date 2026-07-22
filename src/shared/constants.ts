@@ -31,6 +31,12 @@ export const SYSTEM_PROMPT =
   '你是一个有用的 AI 助手。用户可能会提供网页上下文（标题、URL、用户在页面中选中的片段、片段上下文或页面正文）。' +
   '当用户的问题针对选中片段时，片段上下文/页面正文仅供理解背景，请围绕片段本身回答。';
 
+/**
+ * 对话历史滑动窗口：始终保留首轮问答（通常携带网页上下文），
+ * 另加最近 N 条消息，防止长对话 token 无限膨胀。
+ */
+export const HISTORY_RECENT_MESSAGES = 18;
+
 /** 「总结当前页」技能的内置 prompt */
 export const SUMMARIZE_PAGE_PROMPT =
   '请总结这个页面的核心内容。要求：\n' +
