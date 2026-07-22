@@ -12,12 +12,13 @@ export const DEFAULT_SETTINGS: Settings = {
   baseUrl: '',
   apiKey: '',
   model: '',
-  pageContextMode: 'selection',
+  pageContextMode: 'window',
   savedModels: [],
   hiddenFabSites: [],
 };
 
 export const CONTEXT_MENU_ID = 'ask-ai';
+export const CONTEXT_MENU_SUMMARIZE_ID = 'summarize-page';
 
 /**
  * 页面正文提取的上限保护（字符）。
@@ -27,4 +28,13 @@ export const CONTEXT_MENU_ID = 'ask-ai';
 export const PAGE_TEXT_MAX_LENGTH = 32000;
 
 export const SYSTEM_PROMPT =
-  '你是一个有用的 AI 助手。用户可能会提供网页上下文（标题、URL、选中内容、页面正文），请基于上下文回答用户的问题。';
+  '你是一个有用的 AI 助手。用户可能会提供网页上下文（标题、URL、用户在页面中选中的片段、片段上下文或页面正文）。' +
+  '当用户的问题针对选中片段时，片段上下文/页面正文仅供理解背景，请围绕片段本身回答。';
+
+/** 「总结当前页」技能的内置 prompt */
+export const SUMMARIZE_PAGE_PROMPT =
+  '请总结这个页面的核心内容。要求：\n' +
+  '1. 先用一句话说明这是什么类型的页面（文章/文档/商品/讨论等）及其主题；\n' +
+  '2. 用 3-5 个要点概括核心内容，保留关键数据与结论；\n' +
+  '3. 如页面有明显立场或用途（推广、教程、新闻等），简要指出；\n' +
+  '4. 使用中文回答。';

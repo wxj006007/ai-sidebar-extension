@@ -51,7 +51,9 @@
   function getPageContext() {
     var selection = '';
     try {
-      selection = (window.getSelection && window.getSelection().toString().trim()) || '';
+      selection = (window.getSelection && window.getSelection().toString()) || '';
+      // 与正文同规则归一化，保证选中文字能在正文中被定位（窗口切片用）
+      selection = selection.replace(/[ \t\u00a0]+/g, ' ').replace(/\n\s*\n+/g, '\n\n').trim();
     } catch (e) {
       selection = '';
     }

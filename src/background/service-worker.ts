@@ -1,9 +1,17 @@
 import { MessageType, ExtensionMessage, Settings, PageContext, HistoryEntry } from '../shared/types';
-import { STORAGE_KEYS, DEFAULT_SETTINGS, CONTEXT_MENU_ID, SYSTEM_PROMPT } from '../shared/constants';
+import {
+  STORAGE_KEYS,
+  DEFAULT_SETTINGS,
+  CONTEXT_MENU_ID,
+  CONTEXT_MENU_SUMMARIZE_ID,
+  SYSTEM_PROMPT,
+} from '../shared/constants';
 
 let sidePanelPort: chrome.runtime.Port | null = null;
 /** 右键触发后缓存的上下文，待 sidepanel 连接时下发 */
 let pendingContext: PageContext | null = null;
+/** 右键「总结当前页」缓存的上下文，待 sidepanel 连接时以 SUMMARIZE_PAGE 下发 */
+let pendingSummary: PageContext | null = null;
 /** 当前流式请求的 AbortController，用于 stop */
 let currentAbort: AbortController | null = null;
 
@@ -15,6 +23,11 @@ chrome.runtime.onInstalled.addListener(() => {
     id: CONTEXT_MENU_ID,
     title: '问 AI',
     contexts: ['selection'],
+  });
+  chrome.contextMenus.create({
+    id: CONTEXT_MENU_SUMMARIZE_ID,
+    title: '总结当前页',
+    contexts: ['page'],
   });
 });
 
@@ -47,34 +60,55 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   return false;
 });
 
-chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId !== CONTEXT_MENU_ID || !tab?.windowId) return;
-
+/** 采集页面上下文：标题/URL/选中文本 + content script 智能提取的正文 */
+async function collectPageContext(
+  tab: chrome.tabs.Tab,
+  selectionText: string
+): Promise<PageContext> {
   const context: PageContext = {
-    selection: info.selectionText || '',
+    selection: selectionText || '',
     title: tab.title || '',
     url: tab.url || '',
   };
-
-  // 尝试向 content script 取正文摘要（取不到就留空，由 includePageText 开关决定是否使用）
   if (tab.id != null) {
     try {
       const resp: any = await chrome.tabs.sendMessage(tab.id, {
         type: MessageType.GET_PAGE_CONTEXT,
       });
-      if (resp?.ok && resp?.context?.text) {
-        context.text = resp.context.text;
+      if (resp?.ok && resp?.context) {
+        // 以 content script 归一化后的选中文字为准（保证能在正文中定位）
+        if (resp.context.selection) context.selection = resp.context.selection;
+        if (resp.context.text) context.text = resp.context.text;
       }
     } catch {
       // content script 未注入（如 chrome:// 页面），忽略
     }
   }
+  return context;
+}
 
-  pendingContext = context;
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (!tab?.windowId) return;
+  const isAsk = info.menuItemId === CONTEXT_MENU_ID;
+  const isSummarize = info.menuItemId === CONTEXT_MENU_SUMMARIZE_ID;
+  if (!isAsk && !isSummarize) return;
+
+  const context = await collectPageContext(tab, info.selectionText || '');
+
   // sidepanel 已打开时立即下发（否则只在 onConnect 时下发会导致已开面板收不到上下文）
-  if (sidePanelPort) {
-    postToSidePanel({ type: MessageType.ASK_WITH_SELECTION, payload: context });
-    pendingContext = null;
+  if (isSummarize) {
+    context.attachFullPage = true;
+    if (sidePanelPort) {
+      postToSidePanel({ type: MessageType.SUMMARIZE_PAGE, payload: context });
+    } else {
+      pendingSummary = context;
+    }
+  } else {
+    if (sidePanelPort) {
+      postToSidePanel({ type: MessageType.ASK_WITH_SELECTION, payload: context });
+    } else {
+      pendingContext = context;
+    }
   }
   await chrome.sidePanel.open({ windowId: tab.windowId });
 });
@@ -104,10 +138,14 @@ chrome.runtime.onConnect.addListener((port) => {
     chrome.storage.local.set({ side_panel_open: false });
   });
 
-  // 若有缓存的右键上下文，连接建立后下发
+  // 若有缓存的右键上下文/总结请求，连接建立后下发
   if (pendingContext) {
     postToSidePanel({ type: MessageType.ASK_WITH_SELECTION, payload: pendingContext });
     pendingContext = null;
+  }
+  if (pendingSummary) {
+    postToSidePanel({ type: MessageType.SUMMARIZE_PAGE, payload: pendingSummary });
+    pendingSummary = null;
   }
 });
 
@@ -157,6 +195,14 @@ async function handleSidePanelMessage(message: ExtensionMessage, port: chrome.ru
       break;
     }
 
+    case MessageType.GET_TAB_CONTEXT: {
+      // 「附加当前页」：找到 sidepanel 所在窗口的活动标签页，取其页面上下文
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const context = tab ? await collectPageContext(tab, '') : null;
+      port.postMessage({ type: MessageType.TAB_CONTEXT_RESULT, payload: context });
+      break;
+    }
+
     case MessageType.TEST_CONNECTION: {
       const { baseUrl, apiKey } = message.payload || {};
       // 仅验证连通性：不回传模型列表（拉取模型是独立功能 FETCH_MODELS）
@@ -199,12 +245,17 @@ async function getSettings(): Promise<Settings> {
       }
       // 迁移：旧数据没有 hiddenFabSites → 补空数组
       if (!Array.isArray(settings.hiddenFabSites)) settings.hiddenFabSites = [];
-      // 迁移：旧的 includePageText 开关 → pageContextMode
-      const raw = (result[STORAGE_KEYS.SETTINGS] || {}) as Partial<Settings> & {
+      // 迁移：pageContextMode 语义演进
+      // - 旧值 'page'（选中+正文）→ 'full'；'selection' 语义不变（仅片段）保留
+      // - 更旧的 includePageText 开关 → true:'full' / false:'window'（新默认）
+      const raw = (result[STORAGE_KEYS.SETTINGS] || {}) as Omit<Partial<Settings>, 'pageContextMode'> & {
         includePageText?: boolean;
+        pageContextMode?: string; // 可能是已废弃的旧值（如 'page'），故用 string 接收
       };
-      if (!raw.pageContextMode) {
-        settings.pageContextMode = raw.includePageText ? 'page' : 'selection';
+      if (raw.pageContextMode === 'page') {
+        settings.pageContextMode = 'full';
+      } else if (!raw.pageContextMode) {
+        settings.pageContextMode = raw.includePageText ? 'full' : 'window';
       }
       delete (settings as any).includePageText;
       resolve(settings);
@@ -273,7 +324,7 @@ async function fetchModels(
 // 发送消息 + SSE 流式
 // ---------------------------------------------------------------------------
 async function handleSendMessage(
-  payload: { text: string; context?: PageContext; history?: HistoryEntry[] },
+  payload: { text: string; history?: HistoryEntry[] },
   port: chrome.runtime.Port
 ) {
   const settings = await getSettings();
@@ -286,7 +337,7 @@ async function handleSendMessage(
     return;
   }
 
-  const messages = buildMessages(payload.text, payload.context, payload.history, settings);
+  const messages = buildMessages(payload.text, payload.history);
   const url = `${settings.baseUrl.replace(/\/+$/, '')}/chat/completions`;
 
   currentAbort = new AbortController();
@@ -416,11 +467,14 @@ function parseThinking(raw: string): { reasoning: string; content: string } {
   };
 }
 
+/**
+ * 拼装 OpenAI messages：system + 历史 + 当前问题。
+ * 网页上下文已在 sidepanel 发送前由 shared/context-format 烘焙进 text 与历史，
+ * background 不再做二次拼接。
+ */
 function buildMessages(
   text: string,
-  context: PageContext | undefined,
-  history: HistoryEntry[] | undefined,
-  settings: Settings
+  history: HistoryEntry[] | undefined
 ): { role: string; content: string }[] {
   const messages: { role: string; content: string }[] = [
     { role: 'system', content: SYSTEM_PROMPT },
@@ -432,21 +486,7 @@ function buildMessages(
     }
   }
 
-  let userContent: string;
-  if (context && (context.selection || context.title || context.url)) {
-    const parts: string[] = ['【网页上下文】'];
-    if (context.title) parts.push(`标题: ${context.title}`);
-    if (context.url) parts.push(`URL: ${context.url}`);
-    if (context.selection) parts.push(`选中内容: ${context.selection}`);
-    if (settings.pageContextMode === 'page' && context.text) {
-      parts.push(`页面正文:\n${context.text}`);
-    }
-    parts.push('', `【问题】\n${text}`);
-    userContent = parts.join('\n');
-  } else {
-    userContent = text;
-  }
-  messages.push({ role: 'user', content: userContent });
+  messages.push({ role: 'user', content: text });
   return messages;
 }
 

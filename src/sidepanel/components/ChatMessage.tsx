@@ -53,7 +53,7 @@ export default function ChatMessageBubble({ message }: ChatMessageProps) {
           </div>
         )}
         {isUser ? (
-          <p className="whitespace-pre-wrap">{message.content}</p>
+          <p className="whitespace-pre-wrap">{message.displayContent || message.content}</p>
         ) : (
           <div className="prose prose-sm max-w-none prose-p:my-1 prose-pre:my-2 prose-code:text-pink-600 prose-code:before:content-none prose-code:after:content-none">
             <ReactMarkdown

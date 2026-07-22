@@ -411,11 +411,41 @@ export default function SettingsPanel({ onClose }: Props) {
 
         {/* 页面上下文 */}
         <div className="pt-2 border-t border-gray-200">
-          <label className="block text-xs font-medium text-gray-600 mb-1">页面上下文</label>
+          <label className="block text-xs font-medium text-gray-600 mb-1">选中文字问 AI 时的上下文</label>
           <p className="text-[10px] text-gray-400 mb-2">
-            右键「问 AI」时，随问题一起发送给模型的网页内容范围
+            选中片段往往是「它」「这段话」这类指代，需要周围文字才能准确理解
           </p>
           <div className="space-y-2">
+            <label className="flex items-start gap-2 cursor-pointer">
+              <input
+                type="radio"
+                name="pageContextMode"
+                checked={form.pageContextMode === 'window'}
+                onChange={() => update('pageContextMode', 'window')}
+                className="mt-0.5 border-gray-300 text-primary-600 focus:ring-primary-500"
+              />
+              <div>
+                <span className="text-xs font-medium text-gray-700">片段 + 前后文（默认）</span>
+                <p className="text-[10px] text-gray-400">
+                  发送选中片段及其前后约 2000 字符，兼顾理解准确度与 token 成本
+                </p>
+              </div>
+            </label>
+            <label className="flex items-start gap-2 cursor-pointer">
+              <input
+                type="radio"
+                name="pageContextMode"
+                checked={form.pageContextMode === 'full'}
+                onChange={() => update('pageContextMode', 'full')}
+                className="mt-0.5 border-gray-300 text-primary-600 focus:ring-primary-500"
+              />
+              <div>
+                <span className="text-xs font-medium text-gray-700">片段 + 完整正文</span>
+                <p className="text-[10px] text-gray-400">
+                  额外发送智能提取的完整正文（自动剔除导航等干扰），长页面 token 消耗较大
+                </p>
+              </div>
+            </label>
             <label className="flex items-start gap-2 cursor-pointer">
               <input
                 type="radio"
@@ -425,28 +455,16 @@ export default function SettingsPanel({ onClose }: Props) {
                 className="mt-0.5 border-gray-300 text-primary-600 focus:ring-primary-500"
               />
               <div>
-                <span className="text-xs font-medium text-gray-700">仅选中内容</span>
+                <span className="text-xs font-medium text-gray-700">仅选中片段</span>
                 <p className="text-[10px] text-gray-400">
-                  发送页面标题、URL 和鼠标选中的段落，最省 token
-                </p>
-              </div>
-            </label>
-            <label className="flex items-start gap-2 cursor-pointer">
-              <input
-                type="radio"
-                name="pageContextMode"
-                checked={form.pageContextMode === 'page'}
-                onChange={() => update('pageContextMode', 'page')}
-                className="mt-0.5 border-gray-300 text-primary-600 focus:ring-primary-500"
-              />
-              <div>
-                <span className="text-xs font-medium text-gray-700">选中内容 + 页面正文</span>
-                <p className="text-[10px] text-gray-400">
-                  额外发送智能提取的完整正文（自动剔除导航、广告等干扰），长页面 token 消耗较大
+                  只发送选中的文字，最省 token，但指代类问题可能答不准
                 </p>
               </div>
             </label>
           </div>
+          <p className="text-[10px] text-gray-400 mt-2">
+            未选中文字时右键仅带标题与 URL；输入区的「附加当前页」与「总结当前页」会发送完整正文
+          </p>
         </div>
 
         {/* 悬浮窗管理 */}

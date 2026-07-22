@@ -12,6 +12,7 @@ import {
   ExtensionMessage,
 } from '../../shared/types';
 import { STORAGE_KEYS, DEFAULT_SETTINGS } from '../../shared/constants';
+import { buildUserContent } from '../../shared/context-format';
 
 interface ChatState {
   conversations: Conversation[];
@@ -352,7 +353,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   const sendMessage = useCallback(
     (text: string) => {
       const convId = state.currentConversationId;
-      if (!convId || !text.trim()) return;
+      const displayText = text.trim();
+      if (!convId || !displayText) return;
 
       // 取发送前的历史（不含本轮 user，不含流式占位）
       const history: HistoryEntry[] = (currentConversation?.messages || [])
@@ -360,18 +362,23 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }));
 
       const context = state.pendingContext;
+      // 网页上下文在此烘焙进 API 文本：随历史固化，后续轮次持续可见
+      const apiText = context
+        ? buildUserContent(displayText, context, state.settings.pageContextMode)
+        : displayText;
 
       const userMsg: ChatMessage = {
         id: uuidv4(),
         role: 'user',
-        content: text.trim(),
+        content: apiText,
+        ...(apiText !== displayText ? { displayContent: displayText } : {}),
         timestamp: Date.now(),
       };
       dispatch({ type: 'ADD_MESSAGE', conversationId: convId, message: userMsg });
 
-      // 首条消息更新对话标题
+      // 首条消息更新对话标题（用用户原文而非拼接后的长文本）
       if (currentConversation && currentConversation.messages.length === 0) {
-        const title = text.trim().slice(0, 20) + (text.trim().length > 20 ? '...' : '');
+        const title = displayText.slice(0, 20) + (displayText.length > 20 ? '...' : '');
         dispatch({ type: 'RENAME_CONVERSATION', conversationId: convId, title });
       }
 
@@ -380,7 +387,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       }
       portRef.current?.postMessage({
         type: MessageType.SEND_MESSAGE,
-        payload: { text: text.trim(), context, history },
+        payload: { text: apiText, history },
       });
 
       // 清除待发送上下文
@@ -388,7 +395,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         dispatch({ type: 'SET_PENDING_CONTEXT', context: null });
       }
     },
-    [state.currentConversationId, state.pendingContext, currentConversation]
+    [state.currentConversationId, state.pendingContext, state.settings.pageContextMode, currentConversation]
   );
 
   const stopGeneration = useCallback(() => {

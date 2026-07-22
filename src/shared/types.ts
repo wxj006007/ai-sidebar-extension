@@ -1,7 +1,8 @@
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
-  content: string;
+  content: string;           // 实际发给 API 的完整内容（用户消息含已拼接的网页上下文）
+  displayContent?: string;   // 气泡展示用原文（仅当与 content 不同时存在）
   reasoning?: string;        // 模型思考过程（reasoning_content 或  标签提取）
   timestamp: number;
   isStreaming?: boolean;
@@ -22,18 +23,20 @@ export type ConnectionStatus =
   | 'error';         // 测试或最近一次请求失败
 export type GenerationStatus = 'idle' | 'generating' | 'stopping';
 
-/** 网页上下文：右键"问 AI"时采集，随消息一起发给后端 */
+/** 网页上下文：右键"问 AI"或「附加当前页」时采集，随消息一起发给后端 */
 export interface PageContext {
-  selection: string;   // 选中文本
+  selection: string;   // 选中文本（已归一化空白，便于在正文中定位）
   title: string;       // 页面标题
   url: string;         // 页面 URL
-  text?: string;       // 智能提取的页面正文（受 pageContextMode 控制是否使用）
+  text?: string;       // 智能提取的页面正文
+  attachFullPage?: boolean; // 显式附加整页（「附加当前页」/「总结当前页」），无视 pageContextMode 发全文
 }
 
-/** 页面上下文附带模式 */
+/** 选中片段时的上下文附带模式 */
 export type PageContextMode =
-  | 'selection'  // 仅选中内容（标题 + URL + 选中段落，最省 token）
-  | 'page';      // 选中内容 + 智能提取的页面正文（长页面 token 消耗大）
+  | 'window'     // 片段 + 前后文窗口（默认，兼顾上下文与 token）
+  | 'full'       // 片段 + 完整正文（长页面 token 消耗大）
+  | 'selection'; // 仅选中片段（最省 token，指代类问题可能答不准）
 
 /** 收藏的模型：支持别名与模型级独立配置 */
 export interface SavedModel {
@@ -66,13 +69,14 @@ export interface ExtensionMessage {
 
 export enum MessageType {
   // Side Panel -> Background
-  SEND_MESSAGE = 'SEND_MESSAGE',          // payload: { text, context?, history? }
+  SEND_MESSAGE = 'SEND_MESSAGE',          // payload: { text, history? }（text 已含拼接的网页上下文）
   STOP_GENERATION = 'STOP_GENERATION',
   CHECK_STATUS = 'CHECK_STATUS',
   GET_SETTINGS = 'GET_SETTINGS',
   SAVE_SETTINGS = 'SAVE_SETTINGS',        // payload: Settings
   FETCH_MODELS = 'FETCH_MODELS',          // payload: { baseUrl, apiKey }
   TEST_CONNECTION = 'TEST_CONNECTION',    // payload: { baseUrl, apiKey }
+  GET_TAB_CONTEXT = 'GET_TAB_CONTEXT',    // 「附加当前页」：取当前标签页上下文
 
   // Background -> Side Panel
   RECEIVE_REPLY_CHUNK = 'RECEIVE_REPLY_CHUNK',    // payload: { content, done }
@@ -83,6 +87,8 @@ export enum MessageType {
   MODELS_RESULT = 'MODELS_RESULT',                // payload: { models?, error? }
   TEST_RESULT = 'TEST_RESULT',                    // payload: { ok, error?, modelCount? }（仅连通性结果，不回传列表）
   ASK_WITH_SELECTION = 'ASK_WITH_SELECTION',      // payload: PageContext（右键触发，预填上下文）
+  TAB_CONTEXT_RESULT = 'TAB_CONTEXT_RESULT',      // payload: PageContext（「附加当前页」结果）
+  SUMMARIZE_PAGE = 'SUMMARIZE_PAGE',              // payload: PageContext（右键「总结当前页」，触发技能）
 
   // Background -> Content Script
   GET_PAGE_CONTEXT = 'GET_PAGE_CONTEXT',
