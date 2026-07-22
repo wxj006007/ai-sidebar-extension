@@ -14,6 +14,7 @@ export const DEFAULT_SETTINGS: Settings = {
   model: '',
   includePageText: false,
   savedModels: [],
+  hiddenFabSites: [],
 };
 
 export const CONTEXT_MENU_ID = 'ask-ai';

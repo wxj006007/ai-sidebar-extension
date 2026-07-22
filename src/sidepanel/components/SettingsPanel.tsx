@@ -121,6 +121,18 @@ export default function SettingsPanel({ onClose }: Props) {
     setMsg({ type: 'ok', text: '已保存' });
   };
 
+  // 恢复某站点悬浮窗显示：立即生效（独立于表单 dirty 流程）
+  const restoreSite = (site: string) => {
+    const next: Settings = {
+      ...state.settings,
+      hiddenFabSites: state.settings.hiddenFabSites.filter((s) => s !== site),
+    };
+    saveSettings(next);
+    // 同步到本地表单，避免未保存的表单回写覆盖
+    setForm((prev) => ({ ...prev, hiddenFabSites: next.hiddenFabSites }));
+    setMsg({ type: 'ok', text: `已恢复 ${site} 的悬浮窗` });
+  };
+
   return (
     <div className="flex-1 overflow-y-auto px-4 py-4 bg-gray-50">
       <div className="flex items-center justify-between mb-4">
@@ -315,6 +327,38 @@ export default function SettingsPanel({ onClose }: Props) {
             </p>
           </div>
         </label>
+
+        {/* 悬浮窗管理 */}
+        <div className="pt-2 border-t border-gray-200">
+          <label className="block text-xs font-medium text-gray-600 mb-1">悬浮窗</label>
+          <p className="text-[10px] text-gray-400 mb-2">
+            点击页面悬浮图标左下角的小叉叉，可让该页面不再显示悬浮窗。
+          </p>
+          <div className="rounded-lg border border-gray-200 bg-white min-h-[40px]">
+            {state.settings.hiddenFabSites.length === 0 ? (
+              <p className="text-[11px] text-gray-400 px-3 py-3 text-center">
+                所有页面都会显示悬浮窗
+              </p>
+            ) : (
+              state.settings.hiddenFabSites.map((site) => (
+                <div
+                  key={site}
+                  className="flex items-center justify-between px-3 py-2 border-b border-gray-100 last:border-b-0"
+                >
+                  <span className="text-xs text-gray-700 truncate flex-1 mr-2" title={site}>
+                    {site}
+                  </span>
+                  <button
+                    onClick={() => restoreSite(site)}
+                    className="shrink-0 text-[11px] px-2 py-0.5 rounded text-primary-600 hover:bg-primary-50 transition-colors"
+                  >
+                    恢复显示
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
 
         {msg && (
           <p className={`text-xs ${msg.type === 'ok' ? 'text-green-600' : 'text-red-600'}`}>

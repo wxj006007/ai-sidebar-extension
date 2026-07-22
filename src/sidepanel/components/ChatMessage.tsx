@@ -28,13 +28,8 @@ export default function ChatMessageBubble({ message }: ChatMessageProps) {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const formatTime = (timestamp: number) => {
-    const date = new Date(timestamp);
-    return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
-  };
-
   return (
-    <div className={`flex ${isUser ? 'justify-end' : 'justify-start'} mb-3`}>
+    <div className={`flex group ${isUser ? 'justify-end' : 'justify-start'} mb-3`}>
       <div className={`message-bubble ${isUser ? 'message-user' : 'message-assistant'}`}>
         {!isUser && hasReasoning && (
           <div className="mb-2">
@@ -105,17 +100,16 @@ export default function ChatMessageBubble({ message }: ChatMessageProps) {
           </div>
         )}
 
-        <div className={`flex items-center gap-2 mt-2 ${isUser ? 'justify-end' : 'justify-between'}`}>
-          <span className="text-[10px] opacity-50">{formatTime(message.timestamp)}</span>
-          {!isUser && (
+        {!isUser && !message.isStreaming && (
+          <div className="flex justify-end mt-1.5 -mb-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
             <button
               onClick={handleCopy}
-              className="text-[10px] opacity-50 hover:opacity-100 transition-opacity"
+              className="text-[11px] text-gray-400 hover:text-gray-600 transition-colors"
             >
               {copied ? '已复制' : '复制'}
             </button>
-          )}
-        </div>
+          </div>
+        )}
 
         {message.isStreaming && (
           <div className="flex gap-1 mt-2">

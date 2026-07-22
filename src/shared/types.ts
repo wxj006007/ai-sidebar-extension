@@ -37,6 +37,7 @@ export interface Settings {
   model: string;            // 当前激活模型（应为 savedModels 之一，或空）
   includePageText: boolean;  // 是否附带页面正文摘要
   savedModels: string[];    // 用户收藏的模型列表（持久化、可删）
+  hiddenFabSites: string[]; // 用户通过悬浮窗小叉叉隐藏的站点 hostname 列表
 }
 
 /** 历史消息（发给后端拼 OpenAI messages 用） */
@@ -76,6 +77,7 @@ export enum MessageType {
   // Content Script -> Background
   PAGE_CONTEXT_RESULT = 'PAGE_CONTEXT_RESULT',    // payload: PageContext
   OPEN_SIDEPANEL = 'OPEN_SIDEPANEL',              // FAB 点击触发
+  HIDE_FAB_ON_SITE = 'HIDE_FAB_ON_SITE',          // FAB 小叉叉触发，payload: { hostname }
 
   // Internal
   PING = 'PING',

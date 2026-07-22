@@ -29,6 +29,21 @@ chrome.runtime.onMessage.addListener((message, sender) => {
       // 手势未保留时静默失败；用户仍可点工具栏图标打开
     });
   }
+  // FAB 小叉叉：把站点 hostname 并入隐藏列表并广播最新设置
+  if (message?.type === MessageType.HIDE_FAB_ON_SITE) {
+    const hostname = message?.payload?.hostname;
+    if (typeof hostname === 'string' && hostname) {
+      getSettings().then(async (settings) => {
+        if (settings.hiddenFabSites.includes(hostname)) return;
+        const next: Settings = {
+          ...settings,
+          hiddenFabSites: [...settings.hiddenFabSites, hostname],
+        };
+        await saveSettings(next);
+        postToSidePanel({ type: MessageType.SETTINGS_UPDATED, payload: next });
+      });
+    }
+  }
   return false;
 });
 
@@ -176,6 +191,8 @@ async function getSettings(): Promise<Settings> {
       if (settings.model && !settings.savedModels.includes(settings.model)) {
         settings.savedModels = [...settings.savedModels, settings.model];
       }
+      // 迁移：旧数据没有 hiddenFabSites → 补空数组
+      if (!Array.isArray(settings.hiddenFabSites)) settings.hiddenFabSites = [];
       resolve(settings);
     });
   });

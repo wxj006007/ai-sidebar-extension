@@ -1,43 +1,73 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { ChatProvider, useChat } from './context/ChatContext';
-import StatusBar from './components/StatusBar';
 import ChatMessageBubble from './components/ChatMessage';
 import ChatInput from './components/ChatInput';
 import ConversationList from './components/ConversationList';
 import SettingsPanel from './components/SettingsPanel';
-import ModelSwitcher from './components/ModelSwitcher';
+import { ConnectionStatus } from '../shared/types';
 
-function ChatArea() {
-  const { currentConversation, isConfigured } = useChat();
+const statusDot: Record<ConnectionStatus, { color: string; label: string }> = {
+  unconfigured: { color: 'bg-gray-300', label: '未配置' },
+  ready: { color: 'bg-blue-500', label: '已就绪' },
+  connected: { color: 'bg-green-500', label: '已连接' },
+  error: { color: 'bg-red-500', label: '连接错误' },
+};
+
+function EmptyState({ onOpenSettings }: { onOpenSettings: () => void }) {
+  const { isConfigured } = useChat();
+  return (
+    <div className="flex-1 flex flex-col items-center justify-center text-center px-6">
+      <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-primary-500 to-violet-500 flex items-center justify-center mb-3 shadow-sm">
+        <svg className="w-6 h-6 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+        </svg>
+      </div>
+      <h3 className="text-sm font-semibold text-gray-800 mb-1">有什么可以帮你？</h3>
+      <p className="text-xs text-gray-400 max-w-[240px] leading-relaxed">
+        {isConfigured
+          ? '输入消息开始对话，或选中网页文字后右键"问 AI"'
+          : '配置 API 后即可开始对话'}
+      </p>
+      {!isConfigured && (
+        <button
+          onClick={onOpenSettings}
+          className="mt-3 px-3 py-1.5 text-xs font-medium text-primary-600 bg-primary-50 hover:bg-primary-100 rounded-lg transition-colors"
+        >
+          去配置 API
+        </button>
+      )}
+    </div>
+  );
+}
+
+function ChatArea({ onOpenSettings }: { onOpenSettings: () => void }) {
+  const { currentConversation, state } = useChat();
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messageCount = currentConversation?.messages.length ?? 0;
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [currentConversation?.messages]);
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 py-4">
-      {currentConversation?.messages.length === 0 ? (
-        <div className="h-full flex flex-col items-center justify-center text-center">
-          <div className="w-16 h-16 rounded-2xl bg-primary-100 flex items-center justify-center mb-4">
-            <svg className="w-8 h-8 text-primary-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
-            </svg>
-          </div>
-          <h3 className="text-lg font-semibold text-gray-800 mb-1">AI Sidebar</h3>
-          <p className="text-sm text-gray-500 max-w-[220px]">
-            {isConfigured
-              ? '输入消息开始对话，或在网页选中文字右键"问 AI"'
-              : '请先点击右上角设置按钮配置 API'}
-          </p>
-        </div>
+    <div className="flex-1 overflow-y-auto flex flex-col">
+      {state.connectionStatus === 'error' && (
+        <button
+          onClick={onOpenSettings}
+          className="mx-4 mt-3 px-3 py-2 rounded-lg bg-red-50 border border-red-100 text-xs text-red-600 text-left hover:bg-red-100 transition-colors"
+        >
+          连接出错，点击检查 API 配置
+        </button>
+      )}
+      {messageCount === 0 ? (
+        <EmptyState onOpenSettings={onOpenSettings} />
       ) : (
-        <>
+        <div className="px-4 py-4">
           {currentConversation?.messages.map((message) => (
             <ChatMessageBubble key={message.id} message={message} />
           ))}
           <div ref={messagesEndRef} />
-        </>
+        </div>
       )}
     </div>
   );
@@ -46,18 +76,28 @@ function ChatArea() {
 function Header({ onOpenSettings }: { onOpenSettings: () => void }) {
   const { state, createNewConversation } = useChat();
   const currentTitle =
-    state.conversations.find((c) => c.id === state.currentConversationId)?.title || 'AI Sidebar';
+    state.conversations.find((c) => c.id === state.currentConversationId)?.title || '新对话';
+  const dot = statusDot[state.connectionStatus];
 
   return (
-    <div className="flex items-center justify-between px-4 py-3 bg-white border-b border-gray-200 gap-2">
+    <div className="flex items-center justify-between pl-2 pr-2 py-2 bg-white border-b border-gray-200 gap-1">
       <ConversationList />
-      <div className="flex items-center gap-2 min-w-0 flex-1 justify-center">
-        <ModelSwitcher onOpenSettings={onOpenSettings} />
-        <h1 className="text-sm font-semibold text-gray-800 truncate max-w-[100px]" title={currentTitle}>
+      <div className="flex items-center gap-1.5 min-w-0 flex-1 justify-center">
+        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dot.color}`} title={dot.label} />
+        <h1 className="text-[13px] font-medium text-gray-700 truncate" title={currentTitle}>
           {currentTitle}
         </h1>
       </div>
-      <div className="flex items-center gap-1 shrink-0">
+      <div className="flex items-center gap-0.5 shrink-0">
+        <button
+          onClick={createNewConversation}
+          className="p-1.5 text-gray-500 hover:text-primary-600 hover:bg-primary-50 rounded-lg transition-colors"
+          title="新建对话"
+        >
+          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+          </svg>
+        </button>
         <button
           onClick={onOpenSettings}
           className="p-1.5 text-gray-500 hover:text-primary-600 hover:bg-primary-50 rounded-lg transition-colors"
@@ -73,15 +113,6 @@ function Header({ onOpenSettings }: { onOpenSettings: () => void }) {
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
           </svg>
         </button>
-        <button
-          onClick={createNewConversation}
-          className="p-1.5 text-gray-500 hover:text-primary-600 hover:bg-primary-50 rounded-lg transition-colors"
-          title="新建对话"
-        >
-          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-          </svg>
-        </button>
       </div>
     </div>
   );
@@ -93,13 +124,12 @@ function SidebarShell() {
   return (
     <div className="h-full flex flex-col bg-gray-50">
       <Header onOpenSettings={() => setView('settings')} />
-      <StatusBar />
       {view === 'settings' ? (
         <SettingsPanel onClose={() => setView('chat')} />
       ) : (
         <>
-          <ChatArea />
-          <ChatInput />
+          <ChatArea onOpenSettings={() => setView('settings')} />
+          <ChatInput onOpenSettings={() => setView('settings')} />
         </>
       )}
     </div>

@@ -1,10 +1,15 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useChat } from '../context/ChatContext';
+import ModelSwitcher from './ModelSwitcher';
 
-export default function ChatInput() {
+interface Props {
+  onOpenSettings: () => void;
+}
+
+export default function ChatInput({ onOpenSettings }: Props) {
   const [text, setText] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const { sendMessage, stopGeneration, state, clearPendingContext } = useChat();
+  const { sendMessage, stopGeneration, state, clearPendingContext, isConfigured } = useChat();
   const isGenerating = state.generationStatus === 'generating';
   const pendingContext = state.pendingContext;
 
@@ -42,70 +47,77 @@ export default function ChatInput() {
     }
   };
 
+  const placeholder = isGenerating
+    ? 'AI 正在回复...'
+    : isConfigured
+    ? '输入消息...'
+    : '请先在设置中配置 API';
+
   return (
-    <div className="border-t border-gray-200 bg-white p-3">
-      {pendingContext && (
-        <div className="mb-2 rounded-lg bg-primary-50 border border-primary-200 px-3 py-2">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <p className="text-[10px] font-medium text-primary-700">已选中网页片段</p>
-              <p className="text-xs text-gray-600 line-clamp-2 mt-0.5">
-                {pendingContext.selection}
-              </p>
-              {pendingContext.title && (
-                <p className="text-[10px] text-gray-400 truncate mt-0.5">
-                  来源: {pendingContext.title}
+    <div className="p-3 pt-1 bg-gray-50">
+      <div className="rounded-2xl border border-gray-200 bg-white shadow-sm transition-shadow focus-within:border-primary-300 focus-within:ring-2 focus-within:ring-primary-100">
+        {pendingContext && (
+          <div className="mx-2 mt-2 rounded-lg bg-primary-50 border border-primary-100 px-2.5 py-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <p className="text-[10px] font-medium text-primary-700">已选中网页片段</p>
+                <p className="text-xs text-gray-600 line-clamp-2 mt-0.5">
+                  {pendingContext.selection}
                 </p>
-              )}
+                {pendingContext.title && (
+                  <p className="text-[10px] text-gray-400 truncate mt-0.5">
+                    来源: {pendingContext.title}
+                  </p>
+                )}
+              </div>
+              <button
+                onClick={clearPendingContext}
+                className="shrink-0 p-0.5 text-gray-400 hover:text-red-500 transition-colors"
+                title="移除上下文"
+              >
+                <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
             </div>
-            <button
-              onClick={clearPendingContext}
-              className="shrink-0 p-0.5 text-gray-400 hover:text-red-500 transition-colors"
-              title="移除上下文"
-            >
-              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
           </div>
-        </div>
-      )}
-      <div className="flex items-end gap-2">
+        )}
         <textarea
           ref={textareaRef}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={isGenerating ? 'AI 正在回复...' : '输入消息...'}
+          placeholder={placeholder}
           disabled={isGenerating}
-          className="flex-1 resize-none rounded-xl border border-gray-300 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent disabled:bg-gray-50 disabled:text-gray-400 max-h-[120px]"
+          className="w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-sm focus:outline-none disabled:text-gray-400 max-h-[120px]"
           rows={1}
         />
-        <button
-          onClick={handleSubmit}
-          className={`shrink-0 w-10 h-10 rounded-xl flex items-center justify-center transition-colors ${
-            isGenerating
-              ? 'bg-red-500 hover:bg-red-600 text-white'
-              : text.trim()
-              ? 'bg-primary-600 hover:bg-primary-700 text-white'
-              : 'bg-gray-200 text-gray-400 cursor-not-allowed'
-          }`}
-          disabled={!isGenerating && !text.trim()}
-        >
-          {isGenerating ? (
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
-            </svg>
-          ) : (
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19V5M5 12l7-7 7 7" />
-            </svg>
-          )}
-        </button>
+        <div className="flex items-center justify-between gap-2 pl-2 pr-2 pb-2">
+          <ModelSwitcher onOpenSettings={onOpenSettings} />
+          <button
+            onClick={handleSubmit}
+            title={isGenerating ? '停止生成' : '发送（Enter）'}
+            className={`shrink-0 w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
+              isGenerating
+                ? 'bg-red-500 hover:bg-red-600 text-white'
+                : text.trim()
+                ? 'bg-primary-600 hover:bg-primary-700 text-white'
+                : 'bg-gray-100 text-gray-400 cursor-not-allowed'
+            }`}
+            disabled={!isGenerating && !text.trim()}
+          >
+            {isGenerating ? (
+              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
+              </svg>
+            ) : (
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19V5M5 12l7-7 7 7" />
+              </svg>
+            )}
+          </button>
+        </div>
       </div>
-      <p className="text-[10px] text-gray-400 mt-1.5 text-center">
-        Enter 发送 · Shift+Enter 换行
-      </p>
     </div>
   );
 }

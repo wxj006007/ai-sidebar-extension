@@ -41,20 +41,21 @@ export default function ModelSwitcher({ onOpenSettings }: Props) {
     persist({ savedModels: nextModels, model: nextModel });
   };
 
-  const currentLabel = settings.model || '未选择模型';
+  const currentLabel = settings.model || '选择模型';
 
   return (
     <div className="relative" ref={wrapperRef}>
       <button
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-1 max-w-[160px] px-2 py-1 rounded-lg hover:bg-gray-100 transition-colors"
+        className="flex items-center gap-1 max-w-[180px] pl-2 pr-1.5 py-1 rounded-full hover:bg-gray-100 transition-colors"
         title="切换模型"
       >
-        <span className="text-xs font-medium text-gray-700 truncate" title={currentLabel}>
+        <span className="w-1.5 h-1.5 rounded-full bg-gradient-to-br from-primary-500 to-violet-500 shrink-0" />
+        <span className="text-xs text-gray-600 truncate" title={currentLabel}>
           {currentLabel}
         </span>
         <svg
-          className={`w-3 h-3 text-gray-400 transition-transform ${open ? 'rotate-180' : ''}`}
+          className={`w-3 h-3 text-gray-400 transition-transform shrink-0 ${open ? 'rotate-180' : ''}`}
           fill="none"
           viewBox="0 0 24 24"
           stroke="currentColor"
@@ -64,7 +65,7 @@ export default function ModelSwitcher({ onOpenSettings }: Props) {
       </button>
 
       {open && (
-        <div className="absolute left-0 top-full mt-1 w-64 rounded-xl border border-gray-200 bg-white shadow-lg z-50 overflow-hidden">
+        <div className="absolute left-0 bottom-full mb-2 w-60 rounded-xl border border-gray-200 bg-white shadow-lg z-50 overflow-hidden">
           <div className="px-3 py-2 border-b border-gray-100">
             <p className="text-[10px] font-medium text-gray-500 uppercase tracking-wide">切换模型</p>
           </div>
