@@ -87,10 +87,12 @@ function Header({
   view,
   onToggleSettings,
   onNewChat,
+  onSwitchedConversation,
 }: {
   view: 'chat' | 'settings';
   onToggleSettings: () => void;
   onNewChat: () => void;
+  onSwitchedConversation: () => void;
 }) {
   const { state } = useChat();
   const currentTitle =
@@ -99,7 +101,7 @@ function Header({
 
   return (
     <div className="flex items-center justify-between pl-2 pr-2 py-2 bg-white border-b border-gray-200 gap-1">
-      <ConversationList />
+      <ConversationList onSwitched={onSwitchedConversation} />
       <div className="flex items-center gap-1.5 min-w-0 flex-1 justify-center">
         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dot.color}`} title={dot.label} />
         <h1 className="text-[13px] font-medium text-gray-700 truncate" title={currentTitle}>
@@ -155,6 +157,7 @@ function SidebarShell() {
         view={view}
         onToggleSettings={() => setView((v) => (v === 'settings' ? 'chat' : 'settings'))}
         onNewChat={handleNewChat}
+        onSwitchedConversation={() => setView('chat')}
       />
       {view === 'settings' ? (
         <SettingsPanel onClose={() => setView('chat')} />

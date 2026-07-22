@@ -196,6 +196,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
+  /** storage 首次加载完成前禁止持久化，避免 mount 空态覆盖已存数据 */
+  const loadedRef = useRef(false);
 
   // 加载历史对话
   useEffect(() => {
@@ -210,6 +212,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
           if (conversations.length > 0) {
             dispatch({ type: 'MERGE_LOADED_CONVERSATIONS', conversations });
           }
+          loadedRef.current = true;
           return;
         }
         if (conversations.length > 0) {
@@ -220,19 +223,23 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         } else {
           createNewConversation();
         }
+        loadedRef.current = true;
       }
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 持久化对话
+  // 持久化对话（清理非当前的空对话：它们只是占位，不应成为历史垃圾；
+  // 删光时也正常写入空态，否则旧数据重启后复活）
   useEffect(() => {
-    if (state.conversations.length > 0) {
-      chrome.storage.local.set({
-        [STORAGE_KEYS.CONVERSATIONS]: state.conversations,
-        [STORAGE_KEYS.CURRENT_CONVERSATION]: state.currentConversationId,
-      });
-    }
+    if (!loadedRef.current) return;
+    const toSave = state.conversations.filter(
+      (c) => c.messages.length > 0 || c.id === state.currentConversationId
+    );
+    chrome.storage.local.set({
+      [STORAGE_KEYS.CONVERSATIONS]: toSave,
+      [STORAGE_KEYS.CURRENT_CONVERSATION]: state.currentConversationId,
+    });
   }, [state.conversations, state.currentConversationId]);
 
   // 连接 background（含自动重连）
@@ -526,6 +533,12 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const createNewConversation = useCallback(() => {
+    // 已有空对话时直接切换到它，避免重复创建 0 消息的占位对话
+    const existingEmpty = stateRef.current.conversations.find((c) => c.messages.length === 0);
+    if (existingEmpty) {
+      dispatch({ type: 'SWITCH_CONVERSATION', conversationId: existingEmpty.id });
+      return;
+    }
     const newConv: Conversation = {
       id: uuidv4(),
       title: '新对话',

@@ -1,23 +1,33 @@
 import React, { useState } from 'react';
 import { useChat } from '../context/ChatContext';
 
-export default function ConversationList() {
+interface Props {
+  /** 选中/新建对话后回调（用于从设置页跳回对话页） */
+  onSwitched?: () => void;
+}
+
+export default function ConversationList({ onSwitched }: Props) {
   const { state, dispatch, createNewConversation } = useChat();
   const [isOpen, setIsOpen] = useState(false);
+
+  // 历史列表只展示有内容的对话；0 条消息的「新对话」只是占位，不是历史
+  const historyConversations = state.conversations.filter((c) => c.messages.length > 0);
 
   const handleSwitch = (id: string) => {
     dispatch({ type: 'SWITCH_CONVERSATION', conversationId: id });
     setIsOpen(false);
+    onSwitched?.();
+  };
+
+  const handleNew = () => {
+    createNewConversation();
+    setIsOpen(false);
+    onSwitched?.();
   };
 
   const handleDelete = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     dispatch({ type: 'DELETE_CONVERSATION', conversationId: id });
-  };
-
-  const handleClear = (e: React.MouseEvent, id: string) => {
-    e.stopPropagation();
-    dispatch({ type: 'CLEAR_CONVERSATION', conversationId: id });
   };
 
   return (
@@ -30,7 +40,7 @@ export default function ConversationList() {
         <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h7" />
         </svg>
-        <span className="text-xs text-gray-400">{state.conversations.length}</span>
+        <span className="text-xs text-gray-400">{historyConversations.length}</span>
       </button>
 
       {isOpen && (
@@ -38,10 +48,7 @@ export default function ConversationList() {
           <div className="fixed inset-0 z-10" onClick={() => setIsOpen(false)} />
           <div className="absolute left-0 top-full mt-1 z-20 w-64 bg-white rounded-xl shadow-lg border border-gray-200 py-2 max-h-[300px] overflow-y-auto">
             <button
-              onClick={() => {
-                createNewConversation();
-                setIsOpen(false);
-              }}
+              onClick={handleNew}
               className="w-full px-4 py-2 text-left text-sm text-primary-600 hover:bg-primary-50 flex items-center gap-2"
             >
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -52,7 +59,7 @@ export default function ConversationList() {
 
             <div className="border-t border-gray-100 my-1" />
 
-            {state.conversations.map((conv) => (
+            {historyConversations.map((conv) => (
               <div
                 key={conv.id}
                 onClick={() => handleSwitch(conv.id)}
@@ -66,31 +73,20 @@ export default function ConversationList() {
                     {conv.messages.length} 条消息 · {new Date(conv.updatedAt).toLocaleDateString('zh-CN')}
                   </p>
                 </div>
-                <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                  <button
-                    onClick={(e) => handleClear(e, conv.id)}
-                    className="p-1 text-gray-400 hover:text-yellow-500"
-                    title="清空对话"
-                  >
-                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                    </svg>
-                  </button>
-                  <button
-                    onClick={(e) => handleDelete(e, conv.id)}
-                    className="p-1 text-gray-400 hover:text-red-500"
-                    title="删除对话"
-                  >
-                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                    </svg>
-                  </button>
-                </div>
+                <button
+                  onClick={(e) => handleDelete(e, conv.id)}
+                  className="p-1 text-gray-400 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity"
+                  title="删除对话"
+                >
+                  <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
               </div>
             ))}
 
-            {state.conversations.length === 0 && (
-              <p className="px-4 py-3 text-sm text-gray-400 text-center">暂无对话</p>
+            {historyConversations.length === 0 && (
+              <p className="px-4 py-3 text-sm text-gray-400 text-center">暂无历史对话</p>
             )}
           </div>
         </>
