@@ -69,6 +69,7 @@ export enum MessageType {
   STATUS_UPDATE = 'STATUS_UPDATE',
   SETTINGS_UPDATED = 'SETTINGS_UPDATED',          // payload: Settings
   MODELS_RESULT = 'MODELS_RESULT',                // payload: { models?, error? }
+  TEST_RESULT = 'TEST_RESULT',                    // payload: { ok, error?, modelCount? }（仅连通性结果，不回传列表）
   ASK_WITH_SELECTION = 'ASK_WITH_SELECTION',      // payload: PageContext（右键触发，预填上下文）
 
   // Background -> Content Script

@@ -154,7 +154,7 @@ interface ChatContextValue {
   clearPendingContext: () => void;
   saveSettings: (settings: Settings) => void;
   fetchModels: (baseUrl: string, apiKey: string) => Promise<{ models?: string[]; error?: string }>;
-  testConnection: (baseUrl: string, apiKey: string) => Promise<{ models?: string[]; error?: string }>;
+  testConnection: (baseUrl: string, apiKey: string) => Promise<{ ok: boolean; error?: string; modelCount?: number }>;
   currentConversation: Conversation | null;
   isConfigured: boolean;
 }
@@ -443,19 +443,19 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const testConnection = useCallback((baseUrl: string, apiKey: string) => {
-    return new Promise<{ models?: string[]; error?: string }>((resolve) => {
+    return new Promise<{ ok: boolean; error?: string; modelCount?: number }>((resolve) => {
       if (!portRef.current) {
         reconnectRef.current();
       }
       const port = portRef.current;
       if (!port) {
-        resolve({ error: '未连接到 background' });
+        resolve({ ok: false, error: '未连接到 background' });
         return;
       }
       const listener = (msg: ExtensionMessage) => {
-        if (msg.type === MessageType.MODELS_RESULT) {
+        if (msg.type === MessageType.TEST_RESULT) {
           port.onMessage.removeListener(listener);
-          resolve(msg.payload as { models?: string[]; error?: string });
+          resolve(msg.payload as { ok: boolean; error?: string; modelCount?: number });
         }
       };
       port.onMessage.addListener(listener);

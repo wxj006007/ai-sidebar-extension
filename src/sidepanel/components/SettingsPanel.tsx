@@ -100,9 +100,8 @@ export default function SettingsPanel({ onClose }: Props) {
     setTesting(false);
     if (result.error) {
       setMsg({ type: 'err', text: `连接失败: ${result.error}` });
-    } else if (result.models && result.models.length > 0) {
-      setFetchedModels(result.models);
-      setMsg({ type: 'ok', text: `连接正常，可用 ${result.models.length} 个模型` });
+    } else if (result.modelCount !== undefined) {
+      setMsg({ type: 'ok', text: `连接正常（检测到 ${result.modelCount} 个模型）` });
     } else {
       setMsg({ type: 'ok', text: '连接正常' });
     }

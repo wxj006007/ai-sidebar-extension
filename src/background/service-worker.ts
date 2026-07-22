@@ -154,7 +154,8 @@ async function handleSidePanelMessage(message: ExtensionMessage, port: chrome.ru
 
     case MessageType.TEST_CONNECTION: {
       const { baseUrl, apiKey } = message.payload || {};
-      const result = await fetchModels(baseUrl, apiKey);
+      // 仅验证连通性：不回传模型列表（拉取模型是独立功能 FETCH_MODELS）
+      const result = await pingConnection(baseUrl, apiKey);
       if (result.error) {
         postToSidePanel({
           type: MessageType.STATUS_UPDATE,
@@ -163,14 +164,10 @@ async function handleSidePanelMessage(message: ExtensionMessage, port: chrome.ru
       } else {
         postToSidePanel({
           type: MessageType.STATUS_UPDATE,
-          payload: {
-            status: 'connected',
-            message: result.models?.length ? `可用 ${result.models.length} 个模型` : '连接正常',
-          },
+          payload: { status: 'connected' },
         });
       }
-      // 把测试结果一并回给设置页展示
-      port.postMessage({ type: MessageType.MODELS_RESULT, payload: result });
+      port.postMessage({ type: MessageType.TEST_RESULT, payload: result });
       break;
     }
   }
@@ -202,11 +199,33 @@ async function saveSettings(settings: Settings): Promise<void> {
   await chrome.storage.local.set({ [STORAGE_KEYS.SETTINGS]: settings });
 }
 
+/**
+ * 连通性测试：只确认端点可达 + 鉴权有效，统计模型数量但绝不回传列表。
+ * 与 fetchModels（拉取模型）职责分离。
+ */
+async function pingConnection(
+  baseUrl: string,
+  apiKey: string
+): Promise<{ ok: boolean; error?: string; modelCount?: number }> {
+  if (!baseUrl) return { ok: false, error: '请先填写 base_url' };
+  try {
+    const url = `${baseUrl.replace(/\/+$/, '')}/models`;
+    const resp = await fetch(url, {
+      headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+    });
+    if (!resp.ok) return { ok: false, error: `HTTP ${resp.status}` };
+    const data = await resp.json().catch(() => null);
+    const modelCount = Array.isArray(data?.data) ? data.data.length : undefined;
+    return { ok: true, modelCount };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || '请求失败' };
+  }
+}
+
 async function fetchModels(
   baseUrl: string,
   apiKey: string
-): Promise<{ models?: string[]; error?: string }> {
-  if (!baseUrl) return { error: '请先填写 base_url' };
+): Promise<{ models?: string[]; error?: string }> {  if (!baseUrl) return { error: '请先填写 base_url' };
   try {
     const url = `${baseUrl.replace(/\/+$/, '')}/models`;
     const resp = await fetch(url, {
