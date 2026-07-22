@@ -2,6 +2,7 @@ export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
+  reasoning?: string;        // 模型思考过程（reasoning_content 或  标签提取）
   timestamp: number;
   isStreaming?: boolean;
 }

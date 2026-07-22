@@ -223,6 +223,7 @@ async function handleSendMessage(
 
   currentAbort = new AbortController();
   let full = '';
+  let reasoningFull = '';
 
   try {
     const resp = await fetch(url, {
@@ -263,17 +264,37 @@ async function handleSendMessage(
         if (!trimmed || !trimmed.startsWith('data:')) continue;
         const data = trimmed.slice(5).trim();
         if (data === '[DONE]') {
-          postToPort(port, { type: MessageType.RECEIVE_REPLY_DONE, payload: { content: full } });
+          const { reasoning, content } = parseThinking(full);
+          postToPort(port, {
+            type: MessageType.RECEIVE_REPLY_DONE,
+            payload: { content, reasoning: reasoningFull || reasoning },
+          });
           return;
         }
         try {
           const json = JSON.parse(data);
-          const delta: string = json?.choices?.[0]?.delta?.content || '';
-          if (delta) {
-            full += delta;
+          const delta = json?.choices?.[0]?.delta;
+          const deltaContent: string = delta?.content || '';
+          const deltaReasoning: string = delta?.reasoning_content || delta?.reasoning || '';
+
+          let contentChanged = false;
+          if (deltaContent) {
+            full += deltaContent;
+            contentChanged = true;
+          }
+          if (deltaReasoning) {
+            reasoningFull += deltaReasoning;
+            contentChanged = true;
+          }
+          if (contentChanged) {
+            const { reasoning, content } = parseThinking(full);
             postToPort(port, {
               type: MessageType.RECEIVE_REPLY_CHUNK,
-              payload: { content: full, done: false },
+              payload: {
+                content: content,
+                reasoning: reasoningFull || reasoning,
+                done: false,
+              },
             });
           }
         } catch {
@@ -282,11 +303,19 @@ async function handleSendMessage(
       }
     }
     // 流自然结束（未收到 [DONE]）
-    postToPort(port, { type: MessageType.RECEIVE_REPLY_DONE, payload: { content: full } });
+    const { reasoning, content } = parseThinking(full);
+    postToPort(port, {
+      type: MessageType.RECEIVE_REPLY_DONE,
+      payload: { content, reasoning: reasoningFull || reasoning },
+    });
   } catch (e: any) {
     if (e?.name === 'AbortError') {
       // 用户主动停止：以已累积内容作为最终结果
-      postToPort(port, { type: MessageType.RECEIVE_REPLY_DONE, payload: { content: full } });
+      const { reasoning, content } = parseThinking(full);
+      postToPort(port, {
+        type: MessageType.RECEIVE_REPLY_DONE,
+        payload: { content, reasoning: reasoningFull || reasoning },
+      });
     } else {
       postToPort(port, {
         type: MessageType.RECEIVE_REPLY_ERROR,
@@ -296,6 +325,27 @@ async function handleSendMessage(
   } finally {
     currentAbort = null;
   }
+}
+
+/**
+ * 从累积内容中提取思考过程（ 标签）。
+ * 无标签时原样返回；仅有开标签（流式中）时 content 为空；闭合后分离。
+ */
+function parseThinking(raw: string): { reasoning: string; content: string } {
+  const thinkStart = raw.indexOf('<think>');
+  if (thinkStart === -1) {
+    return { reasoning: '', content: raw };
+  }
+  const contentStart = thinkStart + 7; // '<think>'.length
+  const thinkEnd = raw.indexOf('</think>', contentStart);
+  if (thinkEnd === -1) {
+    // 仍在思考中（闭合标签尚未到达）
+    return { reasoning: raw.slice(contentStart), content: '' };
+  }
+  return {
+    reasoning: raw.slice(contentStart, thinkEnd),
+    content: raw.slice(thinkEnd + 8), // '</think>'.length
+  };
 }
 
 function buildMessages(

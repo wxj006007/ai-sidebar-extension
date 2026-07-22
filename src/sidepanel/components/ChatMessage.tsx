@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
@@ -11,7 +11,16 @@ interface ChatMessageProps {
 
 export default function ChatMessageBubble({ message }: ChatMessageProps) {
   const [copied, setCopied] = useState(false);
+  const [showReasoning, setShowReasoning] = useState(true);
   const isUser = message.role === 'user';
+  const hasReasoning = !!message.reasoning;
+
+  // 流式结束后自动折叠思考区域
+  useEffect(() => {
+    if (!message.isStreaming && hasReasoning) {
+      setShowReasoning(false);
+    }
+  }, [message.isStreaming, hasReasoning]);
 
   const handleCopy = () => {
     navigator.clipboard.writeText(message.content);
@@ -27,6 +36,27 @@ export default function ChatMessageBubble({ message }: ChatMessageProps) {
   return (
     <div className={`flex ${isUser ? 'justify-end' : 'justify-start'} mb-3`}>
       <div className={`message-bubble ${isUser ? 'message-user' : 'message-assistant'}`}>
+        {!isUser && hasReasoning && (
+          <div className="mb-2">
+            <button
+              onClick={() => setShowReasoning(!showReasoning)}
+              className="flex items-center gap-1 text-[11px] text-gray-400 hover:text-gray-600 transition-colors"
+            >
+              <svg
+                className={`w-3 h-3 transition-transform ${showReasoning ? 'rotate-90' : ''}`}
+                fill="none" viewBox="0 0 24 24" stroke="currentColor"
+              >
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+              </svg>
+              {message.isStreaming ? '思考中...' : '思考过程'}
+            </button>
+            {showReasoning && (
+              <div className="mt-1 p-2 bg-gray-100 rounded-lg text-[11px] text-gray-500 max-h-60 overflow-y-auto whitespace-pre-wrap border border-gray-200">
+                {message.reasoning}
+              </div>
+            )}
+          </div>
+        )}
         {isUser ? (
           <p className="whitespace-pre-wrap">{message.content}</p>
         ) : (

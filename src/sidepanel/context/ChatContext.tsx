@@ -24,7 +24,7 @@ interface ChatState {
 
 type ChatAction =
   | { type: 'ADD_MESSAGE'; conversationId: string; message: ChatMessage }
-  | { type: 'UPDATE_MESSAGE'; conversationId: string; messageId: string; content: string }
+  | { type: 'UPDATE_MESSAGE'; conversationId: string; messageId: string; content: string; reasoning?: string }
   | { type: 'SET_STREAMING'; conversationId: string; messageId: string; isStreaming: boolean }
   | { type: 'CREATE_CONVERSATION'; conversation: Conversation }
   | { type: 'SWITCH_CONVERSATION'; conversationId: string }
@@ -66,7 +66,13 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
       const updated = [...state.conversations];
       const conv = { ...updated[idx] };
       conv.messages = conv.messages.map((m) =>
-        m.id === action.messageId ? { ...m, content: action.content } : m
+        m.id === action.messageId
+          ? {
+              ...m,
+              content: action.content,
+              ...(action.reasoning !== undefined ? { reasoning: action.reasoning } : {}),
+            }
+          : m
       );
       updated[idx] = conv;
       return { ...state, conversations: updated };
@@ -219,6 +225,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
               id: uuidv4(),
               role: 'assistant',
               content: message.payload.content,
+              reasoning: message.payload.reasoning,
               timestamp: Date.now(),
               isStreaming: true,
             };
@@ -231,6 +238,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
               conversationId: convId,
               messageId: currentAssistantMessageIdRef.current,
               content: message.payload.content,
+              reasoning: message.payload.reasoning,
             });
           }
           break;
@@ -244,12 +252,13 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
               messageId: currentAssistantMessageIdRef.current,
               isStreaming: false,
             });
-            if (message.payload?.content) {
+            if (message.payload?.content !== undefined) {
               dispatch({
                 type: 'UPDATE_MESSAGE',
                 conversationId: convId,
                 messageId: currentAssistantMessageIdRef.current,
                 content: message.payload.content,
+                reasoning: message.payload.reasoning,
               });
             }
           }
