@@ -6,6 +6,11 @@ interface Props {
   onOpenSettings: () => void;
 }
 
+/** 输入框空态最小高度（约两行，对齐主流 AI 产品比例） */
+const MIN_TEXTAREA_HEIGHT = 60;
+/** 输入框最大高度，超出后内部滚动 */
+const MAX_TEXTAREA_HEIGHT = 160;
+
 export default function ChatInput({ onOpenSettings }: Props) {
   const [text, setText] = useState('');
   const [attaching, setAttaching] = useState(false);
@@ -20,7 +25,9 @@ export default function ChatInput({ onOpenSettings }: Props) {
     // 先归零再测量：scrollHeight 始终 ≥ clientHeight，
     // 用 'auto' 重置无法收缩到真实内容高度，导致输入前后高度不一致
     el.style.height = '0px';
-    el.style.height = Math.min(el.scrollHeight, 120) + 'px';
+    // 空态保持约两行（主流 AI 产品输入框的呼吸感），随内容增长至上限后内部滚动
+    el.style.height =
+      Math.max(MIN_TEXTAREA_HEIGHT, Math.min(el.scrollHeight, MAX_TEXTAREA_HEIGHT)) + 'px';
   }, [text]);
 
   // 右键带上下文进来时自动聚焦输入框
@@ -99,7 +106,7 @@ export default function ChatInput({ onOpenSettings }: Props) {
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
           disabled={isGenerating}
-          className="w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-sm focus:outline-none disabled:text-gray-400 max-h-[120px]"
+          className="w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-sm focus:outline-none disabled:text-gray-400 max-h-[160px]"
           rows={1}
         />
         <div className="flex items-center justify-between gap-2 pl-2 pr-2 pb-2">
