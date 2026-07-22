@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useChat } from '../context/ChatContext';
-import { Settings } from '../../shared/types';
+import { Settings, SavedModel } from '../../shared/types';
 
 interface Props {
   onOpenSettings: () => void;
@@ -28,27 +28,28 @@ export default function ModelSwitcher({ onOpenSettings }: Props) {
     saveSettings({ ...settings, ...next });
   };
 
-  const activate = (m: string) => {
-    persist({ model: m });
+  const activate = (m: SavedModel) => {
+    persist({ model: m.id });
     setOpen(false);
   };
 
-  const remove = (m: string, e: React.MouseEvent) => {
+  const remove = (m: SavedModel, e: React.MouseEvent) => {
     e.stopPropagation();
-    const nextModels = settings.savedModels.filter((x) => x !== m);
+    const nextModels = settings.savedModels.filter((x) => x.id !== m.id);
     const nextModel =
-      settings.model === m ? (nextModels[0] || '') : settings.model;
+      settings.model === m.id ? nextModels[0]?.id || '' : settings.model;
     persist({ savedModels: nextModels, model: nextModel });
   };
 
-  const currentLabel = settings.model || '选择模型';
+  const activeModel = settings.savedModels.find((m) => m.id === settings.model);
+  const currentLabel = activeModel?.alias || settings.model || '选择模型';
 
   return (
     <div className="relative" ref={wrapperRef}>
       <button
         onClick={() => setOpen((v) => !v)}
         className="flex items-center gap-1 max-w-[180px] pl-2 pr-1.5 py-1 rounded-full hover:bg-gray-100 transition-colors"
-        title="切换模型"
+        title={settings.model ? `切换模型（${settings.model}）` : '切换模型'}
       >
         <span className="w-1.5 h-1.5 rounded-full bg-gradient-to-br from-primary-500 to-violet-500 shrink-0" />
         <span className="text-xs text-gray-600 truncate" title={currentLabel}>
@@ -77,10 +78,11 @@ export default function ModelSwitcher({ onOpenSettings }: Props) {
               </p>
             ) : (
               settings.savedModels.map((m) => {
-                const active = settings.model === m;
+                const active = settings.model === m.id;
+                const label = m.alias || m.id;
                 return (
                   <div
-                    key={m}
+                    key={m.id}
                     onClick={() => activate(m)}
                     className={`group flex items-center justify-between px-3 py-2 cursor-pointer transition-colors ${
                       active ? 'bg-primary-50' : 'hover:bg-gray-50'
@@ -104,14 +106,21 @@ export default function ModelSwitcher({ onOpenSettings }: Props) {
                       ) : (
                         <span className="w-3.5 h-3.5 shrink-0" />
                       )}
-                      <span
-                        className={`text-xs truncate ${
-                          active ? 'text-primary-700 font-medium' : 'text-gray-700'
-                        }`}
-                        title={m}
-                      >
-                        {m}
-                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p
+                          className={`text-xs truncate ${
+                            active ? 'text-primary-700 font-medium' : 'text-gray-700'
+                          }`}
+                          title={m.id}
+                        >
+                          {label}
+                        </p>
+                        {m.alias && (
+                          <p className="text-[10px] text-gray-400 truncate" title={m.id}>
+                            {m.id}
+                          </p>
+                        )}
+                      </div>
                     </div>
                     <button
                       onClick={(e) => remove(m, e)}

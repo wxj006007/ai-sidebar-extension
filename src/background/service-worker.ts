@@ -118,7 +118,7 @@ async function handleSidePanelMessage(message: ExtensionMessage, port: chrome.ru
 
     case MessageType.CHECK_STATUS: {
       const settings = await getSettings();
-      const ready = !!(settings.baseUrl && settings.apiKey && settings.model);
+      const ready = isReady(settings);
       postToSidePanel({
         type: MessageType.STATUS_UPDATE,
         payload: { status: ready ? 'ready' : 'unconfigured' },
@@ -137,7 +137,7 @@ async function handleSidePanelMessage(message: ExtensionMessage, port: chrome.ru
       await saveSettings(settings);
       port.postMessage({ type: MessageType.SETTINGS_UPDATED, payload: settings });
       // 保存后重新评估就绪状态
-      const ready = !!(settings.baseUrl && settings.apiKey && settings.model);
+      const ready = isReady(settings);
       postToSidePanel({
         type: MessageType.STATUS_UPDATE,
         payload: { status: ready ? 'ready' : 'unconfigured' },
@@ -185,8 +185,12 @@ async function getSettings(): Promise<Settings> {
       };
       // 迁移：旧数据没有 savedModels，或激活模型不在 savedModels 中 → 自动补入
       if (!Array.isArray(settings.savedModels)) settings.savedModels = [];
-      if (settings.model && !settings.savedModels.includes(settings.model)) {
-        settings.savedModels = [...settings.savedModels, settings.model];
+      // 迁移：旧的 string[] 结构 → SavedModel[]
+      settings.savedModels = (settings.savedModels as any[]).map((m) =>
+        typeof m === 'string' ? { id: m } : m
+      );
+      if (settings.model && !settings.savedModels.some((m) => m.id === settings.model)) {
+        settings.savedModels = [...settings.savedModels, { id: settings.model }];
       }
       // 迁移：旧数据没有 hiddenFabSites → 补空数组
       if (!Array.isArray(settings.hiddenFabSites)) settings.hiddenFabSites = [];
@@ -197,6 +201,16 @@ async function getSettings(): Promise<Settings> {
 
 async function saveSettings(settings: Settings): Promise<void> {
   await chrome.storage.local.set({ [STORAGE_KEYS.SETTINGS]: settings });
+}
+
+/** 解析当前激活模型实际使用的 API Key：模型级独立 Key 优先，其次全局 Key */
+function resolveApiKey(settings: Settings): string {
+  const active = settings.savedModels.find((m) => m.id === settings.model);
+  return active?.apiKey || settings.apiKey || '';
+}
+
+function isReady(settings: Settings): boolean {
+  return !!(settings.baseUrl && resolveApiKey(settings) && settings.model);
 }
 
 /**
@@ -250,7 +264,8 @@ async function handleSendMessage(
   port: chrome.runtime.Port
 ) {
   const settings = await getSettings();
-  if (!settings.baseUrl || !settings.apiKey || !settings.model) {
+  const apiKey = resolveApiKey(settings);
+  if (!settings.baseUrl || !apiKey || !settings.model) {
     postToPort(port, {
       type: MessageType.RECEIVE_REPLY_ERROR,
       payload: { message: '请先在设置中配置 base_url / api_key / model' },
@@ -270,7 +285,7 @@ async function handleSendMessage(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${settings.apiKey}`,
+        Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
         model: settings.model,

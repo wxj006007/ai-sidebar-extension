@@ -30,13 +30,20 @@ export interface PageContext {
   text?: string;       // 页面正文摘要（受 includePageText 开关控制）
 }
 
+/** 收藏的模型：支持别名与模型级独立配置 */
+export interface SavedModel {
+  id: string;         // API 调用使用的模型 ID（唯一键）
+  alias?: string;     // 用户自定义显示名（UI 展示优先于 id）
+  apiKey?: string;    // 该模型专用 API Key（为空则使用全局 apiKey）
+}
+
 /** API 配置 */
 export interface Settings {
   baseUrl: string;
   apiKey: string;
-  model: string;            // 当前激活模型（应为 savedModels 之一，或空）
+  model: string;            // 当前激活模型 id（应为 savedModels 之一，或空）
   includePageText: boolean;  // 是否附带页面正文摘要
-  savedModels: string[];    // 用户收藏的模型列表（持久化、可删）
+  savedModels: SavedModel[]; // 用户收藏的模型列表（持久化、可编辑、可删）
   hiddenFabSites: string[]; // 用户通过悬浮窗小叉叉隐藏的站点 hostname 列表
 }
 

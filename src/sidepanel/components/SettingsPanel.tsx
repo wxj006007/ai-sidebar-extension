@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useChat } from '../context/ChatContext';
-import { Settings } from '../../shared/types';
+import { Settings, SavedModel } from '../../shared/types';
 
 interface Props {
   onClose: () => void;
@@ -16,6 +16,9 @@ export default function SettingsPanel({ onClose }: Props) {
   const [manualInput, setManualInput] = useState('');
   const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [saved, setSaved] = useState(false);
+  // 正在行内编辑的模型 id 及其草稿
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<{ alias: string; apiKey: string }>({ alias: '', apiKey: '' });
   // 标记本地是否有未保存改动，避免 background 下发的 SETTINGS_UPDATED 覆盖正在编辑的表单
   const dirtyRef = useRef(false);
 
@@ -40,33 +43,55 @@ export default function SettingsPanel({ onClose }: Props) {
   const addModel = (name: string) => {
     const trimmed = name.trim();
     if (!trimmed) return;
-    if (form.savedModels.includes(trimmed)) {
+    if (form.savedModels.some((m) => m.id === trimmed)) {
       setMsg({ type: 'err', text: `模型 ${trimmed} 已在列表中` });
       return;
     }
     setForm((prev) => ({
       ...prev,
-      savedModels: [...prev.savedModels, trimmed],
+      savedModels: [...prev.savedModels, { id: trimmed }],
       // 如果当前没有激活模型，自动激活刚加入的
       model: prev.model || trimmed,
     }));
     markDirty();
   };
 
-  const removeModel = (name: string) => {
+  const removeModel = (id: string) => {
+    if (editingId === id) setEditingId(null);
     setForm((prev) => {
-      const next = prev.savedModels.filter((m) => m !== name);
+      const next = prev.savedModels.filter((m) => m.id !== id);
       let model = prev.model;
-      if (model === name) {
-        model = next[0] || '';
+      if (model === id) {
+        model = next[0]?.id || '';
       }
       return { ...prev, savedModels: next, model };
     });
     markDirty();
   };
 
-  const activateModel = (name: string) => {
-    setForm((prev) => ({ ...prev, model: name }));
+  const activateModel = (id: string) => {
+    setForm((prev) => ({ ...prev, model: id }));
+    markDirty();
+  };
+
+  const startEdit = (m: SavedModel) => {
+    setEditingId(m.id);
+    setEditDraft({ alias: m.alias || '', apiKey: m.apiKey || '' });
+  };
+
+  const saveEdit = () => {
+    if (!editingId) return;
+    const alias = editDraft.alias.trim();
+    const apiKey = editDraft.apiKey.trim();
+    setForm((prev) => ({
+      ...prev,
+      savedModels: prev.savedModels.map((m) =>
+        m.id === editingId
+          ? { ...m, alias: alias || undefined, apiKey: apiKey || undefined }
+          : m
+      ),
+    }));
+    setEditingId(null);
     markDirty();
   };
 
@@ -199,7 +224,7 @@ export default function SettingsPanel({ onClose }: Props) {
           {fetchedModels.length > 0 && (
             <div className="mb-3 rounded-lg border border-gray-200 bg-white max-h-40 overflow-y-auto">
               {fetchedModels.map((m) => {
-                const saved = form.savedModels.includes(m);
+                const saved = form.savedModels.some((x) => x.id === m);
                 return (
                   <div
                     key={m}
@@ -255,59 +280,132 @@ export default function SettingsPanel({ onClose }: Props) {
               </p>
             ) : (
               form.savedModels.map((m) => {
-                const active = form.model === m;
+                const active = form.model === m.id;
+                const editing = editingId === m.id;
                 return (
-                  <div
-                    key={m}
-                    className={`flex items-center justify-between px-3 py-2 border-b border-gray-100 last:border-b-0 ${
-                      active ? 'bg-primary-50' : ''
-                    }`}
-                  >
-                    <button
-                      onClick={() => activateModel(m)}
-                      className="flex items-center gap-2 flex-1 min-w-0 text-left"
-                      title="点击设为激活模型"
+                  <div key={m.id} className="border-b border-gray-100 last:border-b-0">
+                    <div
+                      className={`flex items-center justify-between px-3 py-2 ${
+                        active ? 'bg-primary-50' : ''
+                      }`}
                     >
-                      <span
-                        className={`w-3 h-3 rounded-full shrink-0 border ${
-                          active
-                            ? 'bg-primary-600 border-primary-600'
-                            : 'border-gray-300'
-                        }`}
-                      />
-                      <span
-                        className={`text-xs truncate ${
-                          active ? 'text-primary-700 font-medium' : 'text-gray-700'
-                        }`}
-                        title={m}
+                      <button
+                        onClick={() => activateModel(m.id)}
+                        className="flex items-center gap-2 flex-1 min-w-0 text-left"
+                        title="点击设为激活模型"
                       >
-                        {m}
-                      </span>
-                      {active && (
-                        <span className="text-[10px] text-primary-600 shrink-0">激活中</span>
-                      )}
-                    </button>
-                    <button
-                      onClick={() => removeModel(m)}
-                      className="shrink-0 p-1 text-gray-400 hover:text-red-500 transition-colors"
-                      title="删除"
-                    >
-                      <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M1 7h22M9 7V4a1 1 0 011-1h4a1 1 0 011 1v3"
+                        <span
+                          className={`w-3 h-3 rounded-full shrink-0 border ${
+                            active
+                              ? 'bg-primary-600 border-primary-600'
+                              : 'border-gray-300'
+                          }`}
                         />
-                      </svg>
-                    </button>
+                        <span className="min-w-0 flex-1">
+                          <span
+                            className={`block text-xs truncate ${
+                              active ? 'text-primary-700 font-medium' : 'text-gray-700'
+                            }`}
+                            title={m.alias || m.id}
+                          >
+                            {m.alias || m.id}
+                          </span>
+                          {m.alias && (
+                            <span className="block text-[10px] text-gray-400 truncate" title={m.id}>
+                              {m.id}
+                            </span>
+                          )}
+                        </span>
+                        {m.apiKey && (
+                          <span
+                            className="shrink-0 text-[9px] px-1 py-0.5 rounded bg-violet-50 text-violet-600 border border-violet-100"
+                            title="该模型使用独立 API Key"
+                          >
+                            独立Key
+                          </span>
+                        )}
+                        {active && (
+                          <span className="text-[10px] text-primary-600 shrink-0">激活中</span>
+                        )}
+                      </button>
+                      <div className="flex items-center shrink-0">
+                        <button
+                          onClick={() => (editing ? setEditingId(null) : startEdit(m))}
+                          className={`p-1 transition-colors ${
+                            editing ? 'text-primary-600' : 'text-gray-400 hover:text-primary-600'
+                          }`}
+                          title={editing ? '收起编辑' : '编辑模型'}
+                        >
+                          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              strokeWidth={2}
+                              d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
+                            />
+                          </svg>
+                        </button>
+                        <button
+                          onClick={() => removeModel(m.id)}
+                          className="p-1 text-gray-400 hover:text-red-500 transition-colors"
+                          title="删除"
+                        >
+                          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              strokeWidth={2}
+                              d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M1 7h22M9 7V4a1 1 0 011-1h4a1 1 0 011 1v3"
+                            />
+                          </svg>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* 行内编辑：别名 + 独立 API Key */}
+                    {editing && (
+                      <div className="px-3 pb-3 pt-1 bg-gray-50 border-t border-gray-100">
+                        <label className="block text-[10px] font-medium text-gray-500 mb-1">别名</label>
+                        <input
+                          type="text"
+                          value={editDraft.alias}
+                          onChange={(e) => setEditDraft((d) => ({ ...d, alias: e.target.value }))}
+                          placeholder={m.id}
+                          className="w-full rounded-lg border border-gray-300 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent mb-2"
+                        />
+                        <label className="block text-[10px] font-medium text-gray-500 mb-1">
+                          独立 API Key（可选）
+                        </label>
+                        <input
+                          type="password"
+                          value={editDraft.apiKey}
+                          onChange={(e) => setEditDraft((d) => ({ ...d, apiKey: e.target.value }))}
+                          placeholder="留空则使用上方全局 API Key"
+                          className="w-full rounded-lg border border-gray-300 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                        />
+                        <div className="flex justify-end gap-2 mt-2">
+                          <button
+                            onClick={() => setEditingId(null)}
+                            className="px-2.5 py-1 text-[11px] text-gray-500 hover:text-gray-700 transition-colors"
+                          >
+                            取消
+                          </button>
+                          <button
+                            onClick={saveEdit}
+                            className="px-2.5 py-1 text-[11px] font-medium rounded-md bg-primary-600 hover:bg-primary-700 text-white transition-colors"
+                          >
+                            确定
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })
             )}
           </div>
           <p className="text-[10px] text-gray-400 mt-1">
-            点击模型设为激活；右侧垃圾桶删除。激活模型用于下一次对话。
+            点击模型设为激活；铅笔图标编辑别名与独立 Key。修改后需点底部「保存设置」生效。
           </p>
         </div>
 
