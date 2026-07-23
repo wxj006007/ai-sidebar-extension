@@ -11,7 +11,7 @@ import {
   HistoryEntry,
   ExtensionMessage,
 } from '../../shared/types';
-import { STORAGE_KEYS, DEFAULT_SETTINGS, SUMMARIZE_PAGE_PROMPT, HISTORY_RECENT_MESSAGES } from '../../shared/constants';
+import { STORAGE_KEYS, DEFAULT_SETTINGS, SUMMARIZE_PAGE_PROMPT, TRANSLATE_SELECTION_PROMPT, HISTORY_RECENT_MESSAGES } from '../../shared/constants';
 import { buildUserContent } from '../../shared/context-format';
 
 interface ChatState {
@@ -217,6 +217,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
 
   /** 技能触发入口（ref 供 port 消息回调使用，避免闭包过期） */
   const runSummarizePageRef = useRef<(context: PageContext) => void>(() => {});
+  const runTranslateSelectionRef = useRef<(context: PageContext) => void>(() => {});
   /** 最新 state 的引用，供异步回调（storage 加载）判断加载期间的本地活动 */
   const stateRef = useRef(state);
   useEffect(() => {
@@ -283,6 +284,11 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
 
         case MessageType.SUMMARIZE_PAGE: {
           runSummarizePageRef.current(message.payload as PageContext);
+          break;
+        }
+
+        case MessageType.TRANSLATE_TEXT: {
+          runTranslateSelectionRef.current(message.payload as PageContext);
           break;
         }
 
@@ -506,13 +512,17 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     [state.pendingContext, state.settings.pageContextMode, internalSend]
   );
 
+  /** 技能发送前防御：技能为程序触发（UI 无法拦截），生成中先停止，避免两条流混入同一消息 */
+  const stopIfGenerating = useCallback(() => {
+    if (state.generationStatus === 'generating') {
+      portRef.current?.postMessage({ type: MessageType.STOP_GENERATION });
+    }
+  }, [state.generationStatus]);
+
   /** 「总结当前页」技能：内置 prompt + 完整正文，气泡显示友好标题 */
   const runSummarizePage = useCallback(
     (context: PageContext) => {
-      if (state.generationStatus === 'generating') {
-        // 技能为程序触发（UI 无法拦截）：先停止当前生成，避免两条流混入同一消息
-        portRef.current?.postMessage({ type: MessageType.STOP_GENERATION });
-      }
+      stopIfGenerating();
       const displayText = `总结当前页：《${context.title || '未命名页面'}》`;
       const apiText = buildUserContent(
         SUMMARIZE_PAGE_PROMPT,
@@ -521,12 +531,29 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       );
       internalSend(apiText, displayText);
     },
-    [state.generationStatus, internalSend]
+    [stopIfGenerating, internalSend]
+  );
+
+  /** 「翻译选中内容」技能：内置 prompt + 片段前后文窗口（语境选词），气泡显示片段摘要 */
+  const runTranslateSelection = useCallback(
+    (context: PageContext) => {
+      stopIfGenerating();
+      const snippet =
+        context.selection.length > 30 ? context.selection.slice(0, 30) + '…' : context.selection;
+      const displayText = `翻译："${snippet}"`;
+      const apiText = buildUserContent(TRANSLATE_SELECTION_PROMPT, context, 'window');
+      internalSend(apiText, displayText);
+    },
+    [stopIfGenerating, internalSend]
   );
 
   useEffect(() => {
     runSummarizePageRef.current = runSummarizePage;
   }, [runSummarizePage]);
+
+  useEffect(() => {
+    runTranslateSelectionRef.current = runTranslateSelection;
+  }, [runTranslateSelection]);
 
   /** 空状态「总结当前页」按钮：先取当前标签页上下文，再触发技能 */
   const summarizeCurrentPage = useCallback(async () => {

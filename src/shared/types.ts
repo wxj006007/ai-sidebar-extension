@@ -89,6 +89,7 @@ export enum MessageType {
   ASK_WITH_SELECTION = 'ASK_WITH_SELECTION',      // payload: PageContext（右键触发，预填上下文）
   TAB_CONTEXT_RESULT = 'TAB_CONTEXT_RESULT',      // payload: PageContext（「附加当前页」结果）
   SUMMARIZE_PAGE = 'SUMMARIZE_PAGE',              // payload: PageContext（右键「总结当前页」，触发技能）
+  TRANSLATE_TEXT = 'TRANSLATE_TEXT',              // payload: PageContext（浮窗「翻译」，触发技能）
 
   // Background -> Content Script
   GET_PAGE_CONTEXT = 'GET_PAGE_CONTEXT',
@@ -98,6 +99,7 @@ export enum MessageType {
   OPEN_SIDEPANEL = 'OPEN_SIDEPANEL',              // FAB 点击触发
   HIDE_FAB_ON_SITE = 'HIDE_FAB_ON_SITE',          // FAB 小叉叉触发，payload: { hostname }
   ASK_SELECTION = 'ASK_SELECTION',                // 选中浮窗「问 AI」，payload: { selection }
+  TRANSLATE_SELECTION = 'TRANSLATE_SELECTION',    // 选中浮窗「翻译」，payload: { selection }
 
   // Internal
   PING = 'PING',

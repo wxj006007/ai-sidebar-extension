@@ -424,6 +424,14 @@
         'd="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" /></svg>',
     },
     {
+      id: 'translate',
+      label: '翻译',
+      icon:
+        '<svg fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width:13px;height:13px">' +
+        '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" ' +
+        'd="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6" /></svg>',
+    },
+    {
       id: 'copy',
       label: '复制',
       icon:
@@ -561,6 +569,15 @@
       hideBubble();
       try {
         chrome.runtime.sendMessage({ type: 'ASK_SELECTION', payload: { selection: text } });
+      } catch (e) {
+        // 扩展被重载等场景下 sendMessage 可能失败，静默
+      }
+      return;
+    }
+    if (action === 'translate') {
+      hideBubble();
+      try {
+        chrome.runtime.sendMessage({ type: 'TRANSLATE_SELECTION', payload: { selection: text } });
       } catch (e) {
         // 扩展被重载等场景下 sendMessage 可能失败，静默
       }

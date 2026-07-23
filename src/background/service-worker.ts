@@ -12,6 +12,8 @@ let sidePanelPort: chrome.runtime.Port | null = null;
 let pendingContext: PageContext | null = null;
 /** 右键「总结当前页」缓存的上下文，待 sidepanel 连接时以 SUMMARIZE_PAGE 下发 */
 let pendingSummary: PageContext | null = null;
+/** 浮窗「翻译」缓存的上下文，待 sidepanel 连接时以 TRANSLATE_TEXT 下发 */
+let pendingTranslate: PageContext | null = null;
 /** 当前流式请求的 AbortController，用于 stop */
 let currentAbort: AbortController | null = null;
 
@@ -46,6 +48,11 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   if (message?.type === MessageType.ASK_SELECTION && sender.tab) {
     const selection = typeof message?.payload?.selection === 'string' ? message.payload.selection : '';
     if (selection) void dispatchAskWithSelection(sender.tab, selection);
+  }
+  // 选中浮窗「翻译」：打开侧边栏自动发送翻译请求
+  if (message?.type === MessageType.TRANSLATE_SELECTION && sender.tab) {
+    const selection = typeof message?.payload?.selection === 'string' ? message.payload.selection : '';
+    if (selection) void dispatchTranslateSelection(sender.tab, selection);
   }
   // FAB 小叉叉：把站点 hostname 并入隐藏列表并广播最新设置
   if (message?.type === MessageType.HIDE_FAB_ON_SITE) {
@@ -133,6 +140,24 @@ async function dispatchAskWithSelection(
   await chrome.sidePanel.open({ windowId: tab.windowId });
 }
 
+/**
+ * 「翻译选中内容」统一入口：与「问 AI」同构。
+ * 采集上下文（片段+正文供窗口切片）→ 缓/发 sidepanel → 打开面板自动发送。
+ */
+async function dispatchTranslateSelection(
+  tab: chrome.tabs.Tab,
+  selectionText: string
+): Promise<void> {
+  if (!tab?.windowId) return;
+  const context = await collectPageContext(tab, selectionText);
+  if (sidePanelPort) {
+    postToSidePanel({ type: MessageType.TRANSLATE_TEXT, payload: context });
+  } else {
+    pendingTranslate = context;
+  }
+  await chrome.sidePanel.open({ windowId: tab.windowId });
+}
+
 // ---------------------------------------------------------------------------
 // Side Panel 连接
 // ---------------------------------------------------------------------------
@@ -166,6 +191,10 @@ chrome.runtime.onConnect.addListener((port) => {
   if (pendingSummary) {
     postToSidePanel({ type: MessageType.SUMMARIZE_PAGE, payload: pendingSummary });
     pendingSummary = null;
+  }
+  if (pendingTranslate) {
+    postToSidePanel({ type: MessageType.TRANSLATE_TEXT, payload: pendingTranslate });
+    pendingTranslate = null;
   }
 });
 
