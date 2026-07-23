@@ -124,38 +124,48 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
 
 /**
  * 「问 AI」统一入口：右键菜单与选中浮窗共用。
- * 采集上下文 → 缓/发 sidepanel → 打开面板（任何问 AI 方式都直接打开侧边栏）。
+ * 先打开侧边栏，再采集上下文并缓/发 sidepanel（面板 connect 时补发）。
+ * 顺序不可调换：浮窗经 sendMessage 带来的用户手势是瞬时的，
+ * await 采集（bg→content 往返）后手势即失效，sidePanel.open() 会被拒绝。
  */
 async function dispatchAskWithSelection(
   tab: chrome.tabs.Tab,
   selectionText: string
 ): Promise<void> {
   if (!tab?.windowId) return;
+  await openSidePanel(tab.windowId);
   const context = await collectPageContext(tab, selectionText);
   if (sidePanelPort) {
     postToSidePanel({ type: MessageType.ASK_WITH_SELECTION, payload: context });
   } else {
     pendingContext = context;
   }
-  await chrome.sidePanel.open({ windowId: tab.windowId });
 }
 
 /**
- * 「翻译选中内容」统一入口：与「问 AI」同构。
- * 采集上下文（片段+正文供窗口切片）→ 缓/发 sidepanel → 打开面板自动发送。
+ * 「翻译选中内容」统一入口：与「问 AI」同构（同样的手势时序约束）。
  */
 async function dispatchTranslateSelection(
   tab: chrome.tabs.Tab,
   selectionText: string
 ): Promise<void> {
   if (!tab?.windowId) return;
+  await openSidePanel(tab.windowId);
   const context = await collectPageContext(tab, selectionText);
   if (sidePanelPort) {
     postToSidePanel({ type: MessageType.TRANSLATE_TEXT, payload: context });
   } else {
     pendingTranslate = context;
   }
-  await chrome.sidePanel.open({ windowId: tab.windowId });
+}
+
+/** 打开侧边栏：手势失效等场景下静默失败（上下文已缓存，面板稍后手动打开时补发） */
+async function openSidePanel(windowId: number): Promise<void> {
+  try {
+    await chrome.sidePanel.open({ windowId });
+  } catch {
+    // 静默
+  }
 }
 
 // ---------------------------------------------------------------------------
