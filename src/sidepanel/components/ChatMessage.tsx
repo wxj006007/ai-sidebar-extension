@@ -10,6 +10,65 @@ interface ChatMessageProps {
   message: ChatMessage;
 }
 
+/**
+ * 代码块渲染：语法高亮 + 右上角白底方形复制按钮。
+ * 独立为模块级组件以持有 copied 状态（内联函数组件会随渲染重建丢状态）；
+ * 复制反馈为图标切换（方块 → 绿勾），不显示文字。
+ */
+function CodeBlock({ className, children }: { className?: string; children?: React.ReactNode }) {
+  const [copied, setCopied] = useState(false);
+  const match = /language-(\w+)/.exec(className || '');
+  const codeString = String(children).replace(/\n$/, '');
+
+  if (!match) {
+    return (
+      <code className="bg-gray-100 px-1.5 py-0.5 rounded text-sm">{children}</code>
+    );
+  }
+
+  const handleCopy = () => {
+    navigator.clipboard.writeText(codeString);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  return (
+    <div className="relative group">
+      <div className="absolute right-2 top-2 opacity-0 group-hover:opacity-100 transition-opacity">
+        <button
+          onClick={handleCopy}
+          title={copied ? '已复制' : '复制代码'}
+          className="w-7 h-7 flex items-center justify-center rounded-md bg-white border border-gray-200 shadow-sm text-gray-500 hover:text-gray-700 hover:border-gray-300 transition-colors"
+        >
+          {copied ? (
+            <svg className="w-3.5 h-3.5 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+            </svg>
+          ) : (
+            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <rect x="9" y="9" width="13" height="13" rx="2" strokeWidth={2} />
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"
+              />
+            </svg>
+          )}
+        </button>
+      </div>
+      <SyntaxHighlighter
+        style={oneLight}
+        language={match[1]}
+        PreTag="div"
+        className="rounded-lg !bg-gray-50 !p-3"
+      >
+        {codeString}
+      </SyntaxHighlighter>
+    </div>
+  );
+}
+
 export default function ChatMessageBubble({ message }: ChatMessageProps) {
   const [copied, setCopied] = useState(false);
   const [showReasoning, setShowReasoning] = useState(true);
@@ -61,39 +120,8 @@ export default function ChatMessageBubble({ message }: ChatMessageProps) {
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
               components={{
-                code({ className, children, ...props }) {
-                  const match = /language-(\w+)/.exec(className || '');
-                  const codeString = String(children).replace(/\n$/, '');
-
-                  if (match) {
-                    return (
-                      <div className="relative group">
-                        <div className="absolute right-2 top-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <button
-                            onClick={() => {
-                              navigator.clipboard.writeText(codeString);
-                            }}
-                            className="px-2 py-1 text-xs bg-gray-700 text-white rounded hover:bg-gray-600"
-                          >
-                            复制
-                          </button>
-                        </div>
-                        <SyntaxHighlighter
-                          style={oneLight}
-                          language={match[1]}
-                          PreTag="div"
-                          className="rounded-lg !bg-gray-50 !p-3"
-                        >
-                          {codeString}
-                        </SyntaxHighlighter>
-                      </div>
-                    );
-                  }
-                  return (
-                    <code className="bg-gray-100 px-1.5 py-0.5 rounded text-sm" {...props}>
-                      {children}
-                    </code>
-                  );
+                code({ className, children }) {
+                  return <CodeBlock className={className}>{children}</CodeBlock>;
                 },
               }}
             >
