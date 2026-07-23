@@ -97,6 +97,7 @@ export enum MessageType {
   PAGE_CONTEXT_RESULT = 'PAGE_CONTEXT_RESULT',    // payload: PageContext
   OPEN_SIDEPANEL = 'OPEN_SIDEPANEL',              // FAB 点击触发
   HIDE_FAB_ON_SITE = 'HIDE_FAB_ON_SITE',          // FAB 小叉叉触发，payload: { hostname }
+  ASK_SELECTION = 'ASK_SELECTION',                // 选中浮窗「问 AI」，payload: { selection }
 
   // Internal
   PING = 'PING',

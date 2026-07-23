@@ -42,6 +42,11 @@ chrome.runtime.onMessage.addListener((message, sender) => {
       // 手势未保留时静默失败；用户仍可点工具栏图标打开
     });
   }
+  // 选中浮窗「问 AI」：与右键菜单同一入口
+  if (message?.type === MessageType.ASK_SELECTION && sender.tab) {
+    const selection = typeof message?.payload?.selection === 'string' ? message.payload.selection : '';
+    if (selection) void dispatchAskWithSelection(sender.tab, selection);
+  }
   // FAB 小叉叉：把站点 hostname 并入隐藏列表并广播最新设置
   if (message?.type === MessageType.HIDE_FAB_ON_SITE) {
     const hostname = message?.payload?.hostname;
@@ -93,25 +98,40 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const isSummarize = info.menuItemId === CONTEXT_MENU_SUMMARIZE_ID;
   if (!isAsk && !isSummarize) return;
 
-  const context = await collectPageContext(tab, info.selectionText || '');
+  if (isAsk) {
+    await dispatchAskWithSelection(tab, info.selectionText || '');
+    return;
+  }
 
+  // 「总结当前页」：完整正文 + 打开面板自动发送
+  const context = await collectPageContext(tab, info.selectionText || '');
+  context.attachFullPage = true;
   // sidepanel 已打开时立即下发（否则只在 onConnect 时下发会导致已开面板收不到上下文）
-  if (isSummarize) {
-    context.attachFullPage = true;
-    if (sidePanelPort) {
-      postToSidePanel({ type: MessageType.SUMMARIZE_PAGE, payload: context });
-    } else {
-      pendingSummary = context;
-    }
+  if (sidePanelPort) {
+    postToSidePanel({ type: MessageType.SUMMARIZE_PAGE, payload: context });
   } else {
-    if (sidePanelPort) {
-      postToSidePanel({ type: MessageType.ASK_WITH_SELECTION, payload: context });
-    } else {
-      pendingContext = context;
-    }
+    pendingSummary = context;
   }
   await chrome.sidePanel.open({ windowId: tab.windowId });
 });
+
+/**
+ * 「问 AI」统一入口：右键菜单与选中浮窗共用。
+ * 采集上下文 → 缓/发 sidepanel → 打开面板（任何问 AI 方式都直接打开侧边栏）。
+ */
+async function dispatchAskWithSelection(
+  tab: chrome.tabs.Tab,
+  selectionText: string
+): Promise<void> {
+  if (!tab?.windowId) return;
+  const context = await collectPageContext(tab, selectionText);
+  if (sidePanelPort) {
+    postToSidePanel({ type: MessageType.ASK_WITH_SELECTION, payload: context });
+  } else {
+    pendingContext = context;
+  }
+  await chrome.sidePanel.open({ windowId: tab.windowId });
+}
 
 // ---------------------------------------------------------------------------
 // Side Panel 连接
