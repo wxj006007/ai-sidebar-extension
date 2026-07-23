@@ -21,6 +21,8 @@ interface ChatState {
   generationStatus: GenerationStatus;
   settings: Settings;
   pendingContext: PageContext | null;
+  /** 回滚用户消息后恢复到输入框的原文（一次性，ChatInput 消费后清除） */
+  restoredInput: string | null;
 }
 
 type ChatAction =
@@ -36,6 +38,8 @@ type ChatAction =
   | { type: 'SET_GENERATION_STATUS'; status: GenerationStatus }
   | { type: 'SET_SETTINGS'; settings: Settings }
   | { type: 'SET_PENDING_CONTEXT'; context: PageContext | null }
+  | { type: 'ROLLBACK_MESSAGES'; conversationId: string; messageId: string }
+  | { type: 'SET_RESTORED_INPUT'; text: string | null }
   | { type: 'LOAD_STATE'; state: Partial<ChatState> }
   | { type: 'MERGE_LOADED_CONVERSATIONS'; conversations: Conversation[] };
 
@@ -46,6 +50,7 @@ const initialState: ChatState = {
   generationStatus: 'idle',
   settings: DEFAULT_SETTINGS,
   pendingContext: null,
+  restoredInput: null,
 };
 
 function chatReducer(state: ChatState, action: ChatAction): ChatState {
@@ -139,6 +144,25 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case 'SET_PENDING_CONTEXT':
       return { ...state, pendingContext: action.context };
 
+    case 'ROLLBACK_MESSAGES': {
+      // 回滚：删除目标消息及其后的所有消息（返回该消息之前的状态）
+      const idx = state.conversations.findIndex((c) => c.id === action.conversationId);
+      if (idx === -1) return state;
+      const conv = state.conversations[idx];
+      const msgIdx = conv.messages.findIndex((m) => m.id === action.messageId);
+      if (msgIdx === -1) return state;
+      const updated = [...state.conversations];
+      updated[idx] = {
+        ...conv,
+        messages: conv.messages.slice(0, msgIdx),
+        updatedAt: Date.now(),
+      };
+      return { ...state, conversations: updated };
+    }
+
+    case 'SET_RESTORED_INPUT':
+      return { ...state, restoredInput: action.text };
+
     case 'LOAD_STATE':
       return { ...state, ...action.state };
 
@@ -164,6 +188,8 @@ interface ChatContextValue {
   stopGeneration: () => void;
   createNewConversation: () => void;
   clearPendingContext: () => void;
+  rollbackToMessage: (messageId: string) => void;
+  clearRestoredInput: () => void;
   attachCurrentPage: () => Promise<boolean>;
   summarizeCurrentPage: () => Promise<void>;
   saveSettings: (settings: Settings) => void;
@@ -553,6 +579,26 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     dispatch({ type: 'SET_PENDING_CONTEXT', context: null });
   }, []);
 
+  /**
+   * 对话回滚：删除目标消息及其后所有消息。
+   * 若目标为用户消息，将其原文恢复到输入框，便于修正后重发（重试场景）。
+   */
+  const rollbackToMessage = useCallback((messageId: string) => {
+    const convId = currentConversationIdRef.current;
+    if (!convId) return;
+    const conv = stateRef.current.conversations.find((c) => c.id === convId);
+    const target = conv?.messages.find((m) => m.id === messageId);
+    if (!conv || !target) return;
+    dispatch({ type: 'ROLLBACK_MESSAGES', conversationId: convId, messageId });
+    if (target.role === 'user') {
+      dispatch({ type: 'SET_RESTORED_INPUT', text: target.displayContent ?? target.content });
+    }
+  }, []);
+
+  const clearRestoredInput = useCallback(() => {
+    dispatch({ type: 'SET_RESTORED_INPUT', text: null });
+  }, []);
+
   /** 「附加当前页」：取当前标签页上下文并挂到输入卡片（发送时带完整正文） */
   const attachCurrentPage = useCallback(() => {
     return new Promise<boolean>((resolve) => {
@@ -645,6 +691,8 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         stopGeneration,
         createNewConversation,
         clearPendingContext,
+        rollbackToMessage,
+        clearRestoredInput,
         attachCurrentPage,
         summarizeCurrentPage,
         saveSettings,

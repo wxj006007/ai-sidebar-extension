@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { ChatMessage } from '../../shared/types';
+import { useChat } from '../context/ChatContext';
 
 interface ChatMessageProps {
   message: ChatMessage;
@@ -12,6 +13,7 @@ interface ChatMessageProps {
 export default function ChatMessageBubble({ message }: ChatMessageProps) {
   const [copied, setCopied] = useState(false);
   const [showReasoning, setShowReasoning] = useState(true);
+  const { rollbackToMessage } = useChat();
   const isUser = message.role === 'user';
   const hasReasoning = !!message.reasoning;
 
@@ -100,13 +102,38 @@ export default function ChatMessageBubble({ message }: ChatMessageProps) {
           </div>
         )}
 
-        {!isUser && !message.isStreaming && (
-          <div className="flex justify-end mt-1.5 -mb-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+        {!message.isStreaming && (
+          <div
+            className={`flex justify-end items-center gap-2 mt-1.5 -mb-0.5 opacity-0 group-hover:opacity-100 transition-opacity ${
+              isUser ? 'text-white' : ''
+            }`}
+          >
+            {!isUser && (
+              <button
+                onClick={handleCopy}
+                className="text-[11px] text-gray-400 hover:text-gray-600 transition-colors"
+              >
+                {copied ? '已复制' : '复制'}
+              </button>
+            )}
             <button
-              onClick={handleCopy}
-              className="text-[11px] text-gray-400 hover:text-gray-600 transition-colors"
+              onClick={() => rollbackToMessage(message.id)}
+              title="回滚到此处：删除这条及之后的所有消息"
+              className={`flex items-center gap-0.5 text-[11px] transition-colors ${
+                isUser
+                  ? 'text-white/60 hover:text-white'
+                  : 'text-gray-400 hover:text-gray-600'
+              }`}
             >
-              {copied ? '已复制' : '复制'}
+              <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 015.5 5.5v0a5.5 5.5 0 01-5.5 5.5H11"
+                />
+              </svg>
+              回滚
             </button>
           </div>
         )}

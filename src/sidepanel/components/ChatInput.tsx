@@ -15,7 +15,7 @@ export default function ChatInput({ onOpenSettings }: Props) {
   const [text, setText] = useState('');
   const [attaching, setAttaching] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const { sendMessage, stopGeneration, state, clearPendingContext, attachCurrentPage, isConfigured } = useChat();
+  const { sendMessage, stopGeneration, state, clearPendingContext, attachCurrentPage, isConfigured, clearRestoredInput } = useChat();
   const isGenerating = state.generationStatus === 'generating';
   const pendingContext = state.pendingContext;
 
@@ -40,6 +40,15 @@ export default function ChatInput({ onOpenSettings }: Props) {
       textareaRef.current?.focus();
     }
   }, [pendingContext]);
+
+  // 回滚用户消息后恢复原文到输入框，便于修正重发
+  useEffect(() => {
+    if (state.restoredInput != null) {
+      setText(state.restoredInput);
+      clearRestoredInput();
+      textareaRef.current?.focus();
+    }
+  }, [state.restoredInput, clearRestoredInput]);
 
   const handleSubmit = () => {
     if (isGenerating) {
