@@ -144,25 +144,23 @@ export default function ChatMessageBubble({ message }: ChatMessageProps) {
                 {copied ? '已复制' : '复制'}
               </button>
             )}
-            <button
-              onClick={() => rollbackToMessage(message.id)}
-              title="回滚到此处：删除这条及之后的所有消息"
-              className={`flex items-center gap-0.5 text-[11px] transition-colors ${
-                isUser
-                  ? 'text-white/60 hover:text-white'
-                  : 'text-gray-400 hover:text-gray-600'
-              }`}
-            >
-              <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 015.5 5.5v0a5.5 5.5 0 01-5.5 5.5H11"
-                />
-              </svg>
-              回滚
-            </button>
+            {isUser && (
+              <button
+                onClick={() => rollbackToMessage(message.id)}
+                title="回滚到此处：删除这条及之后的所有消息，并将原文恢复到输入框"
+                className="flex items-center gap-0.5 text-[11px] text-white/60 hover:text-white transition-colors"
+              >
+                <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 015.5 5.5v0a5.5 5.5 0 01-5.5 5.5H11"
+                  />
+                </svg>
+                回滚
+              </button>
+            )}
           </div>
         )}
 
