@@ -11,7 +11,7 @@ import {
   HistoryEntry,
   ExtensionMessage,
 } from '../../shared/types';
-import { STORAGE_KEYS, DEFAULT_SETTINGS, SUMMARIZE_PAGE_PROMPT, TRANSLATE_SELECTION_PROMPT, HISTORY_RECENT_MESSAGES } from '../../shared/constants';
+import { STORAGE_KEYS, DEFAULT_SETTINGS, SUMMARIZE_PAGE_PROMPT, TRANSLATE_SELECTION_PROMPT, HISTORY_RECENT_MESSAGES, MAX_IMAGES_PER_MESSAGE } from '../../shared/constants';
 import { buildUserContent } from '../../shared/context-format';
 
 interface ChatState {
@@ -23,6 +23,8 @@ interface ChatState {
   pendingContext: PageContext | null;
   /** 回滚用户消息后恢复到输入框的原文（一次性，ChatInput 消费后清除） */
   restoredInput: string | null;
+  /** 回滚用户消息后恢复到输入框的图片（一次性，随 restoredInput 一起消费） */
+  restoredImages: string[] | null;
 }
 
 type ChatAction =
@@ -39,7 +41,7 @@ type ChatAction =
   | { type: 'SET_SETTINGS'; settings: Settings }
   | { type: 'SET_PENDING_CONTEXT'; context: PageContext | null }
   | { type: 'ROLLBACK_MESSAGES'; conversationId: string; messageId: string }
-  | { type: 'SET_RESTORED_INPUT'; text: string | null }
+  | { type: 'SET_RESTORED_INPUT'; text: string | null; images?: string[] | null }
   | { type: 'LOAD_STATE'; state: Partial<ChatState> }
   | { type: 'MERGE_LOADED_CONVERSATIONS'; conversations: Conversation[] };
 
@@ -51,6 +53,7 @@ const initialState: ChatState = {
   settings: DEFAULT_SETTINGS,
   pendingContext: null,
   restoredInput: null,
+  restoredImages: null,
 };
 
 function chatReducer(state: ChatState, action: ChatAction): ChatState {
@@ -161,7 +164,11 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
     }
 
     case 'SET_RESTORED_INPUT':
-      return { ...state, restoredInput: action.text };
+      return {
+        ...state,
+        restoredInput: action.text,
+        restoredImages: action.images ?? null,
+      };
 
     case 'LOAD_STATE':
       return { ...state, ...action.state };
@@ -184,10 +191,11 @@ function chatReducer(state: ChatState, action: ChatAction): ChatState {
 interface ChatContextValue {
   state: ChatState;
   dispatch: React.Dispatch<ChatAction>;
-  sendMessage: (text: string) => void;
+  sendMessage: (text: string, images?: string[]) => void;
   stopGeneration: () => void;
   createNewConversation: () => void;
   clearPendingContext: () => void;
+  removeContextImage: (index: number) => void;
   rollbackToMessage: (messageId: string) => void;
   clearRestoredInput: () => void;
   attachCurrentPage: () => Promise<boolean>;
@@ -263,10 +271,18 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     const toSave = state.conversations.filter(
       (c) => c.messages.length > 0 || c.id === state.currentConversationId
     );
-    chrome.storage.local.set({
-      [STORAGE_KEYS.CONVERSATIONS]: toSave,
-      [STORAGE_KEYS.CURRENT_CONVERSATION]: state.currentConversationId,
-    });
+    chrome.storage.local.set(
+      {
+        [STORAGE_KEYS.CONVERSATIONS]: toSave,
+        [STORAGE_KEYS.CURRENT_CONVERSATION]: state.currentConversationId,
+      },
+      () => {
+        // 对话含 base64 图片可能超出 storage 配额：读取 lastError 吞掉告警，不影响内存态
+        if (chrome.runtime.lastError) {
+          console.warn('[AI Sidebar] 对话持久化失败：', chrome.runtime.lastError.message);
+        }
+      }
+    );
   }, [state.conversations, state.currentConversationId]);
 
   // 连接 background（含自动重连）
@@ -426,9 +442,10 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
   /**
    * 发送主链路：用户消息入库（含 displayContent 分离）→ 更新标题 → 发给 background。
    * 普通输入与技能（总结当前页）共用；apiText 应已包含烘焙的网页上下文。
+   * images 为 data URL 列表，随消息入库（气泡展示 + 历史重发）。
    */
   const internalSend = useCallback(
-    (apiText: string, displayText?: string) => {
+    (apiText: string, displayText?: string, images?: string[]) => {
       let convId = currentConversationIdRef.current;
       if (!convId) {
         // 面板刚打开、会话尚未加载完成（如右键总结首次触发）：立即补建
@@ -462,21 +479,25 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       const history: HistoryEntry[] = windowed.map((m) => ({
         role: m.role as 'user' | 'assistant',
         content: m.content,
+        ...(m.images && m.images.length ? { images: m.images } : {}),
       }));
 
+      const imgs = images && images.length ? images : undefined;
       const shown = displayText ?? apiText;
       const userMsg: ChatMessage = {
         id: uuidv4(),
         role: 'user',
         content: apiText,
         ...(apiText !== shown ? { displayContent: shown } : {}),
+        ...(imgs ? { images: imgs } : {}),
         timestamp: Date.now(),
       };
       dispatch({ type: 'ADD_MESSAGE', conversationId: convId, message: userMsg });
 
-      // 首条消息更新对话标题（用展示文本而非拼接后的长文本）
+      // 首条消息更新对话标题（用展示文本而非拼接后的长文本；纯图片消息给默认标题）
       if (!conv || conv.messages.length === 0) {
-        const title = shown.slice(0, 20) + (shown.length > 20 ? '...' : '');
+        const base = shown || '[图片]';
+        const title = base.slice(0, 20) + (base.length > 20 ? '...' : '');
         dispatch({ type: 'RENAME_CONVERSATION', conversationId: convId, title });
       }
 
@@ -485,16 +506,20 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
       }
       portRef.current?.postMessage({
         type: MessageType.SEND_MESSAGE,
-        payload: { text: apiText, history },
+        payload: { text: apiText, images: imgs, history },
       });
     },
     [state.conversations]
   );
 
   const sendMessage = useCallback(
-    (text: string) => {
+    (text: string, images?: string[]) => {
       const displayText = text.trim();
-      if (!displayText) return;
+      // 网页上下文随消息带过来的图片与用户粘贴/选择的图片合并
+      const contextImages = state.pendingContext?.images;
+      const merged = [...(contextImages || []), ...(images || [])];
+      const mergedImages = merged.length ? merged.slice(0, MAX_IMAGES_PER_MESSAGE) : undefined;
+      if (!displayText && !mergedImages) return;
 
       const context = state.pendingContext;
       // 网页上下文在此烘焙进 API 文本：随历史固化，后续轮次持续可见
@@ -502,7 +527,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         ? buildUserContent(displayText, context, state.settings.pageContextMode)
         : displayText;
 
-      internalSend(apiText, displayText);
+      internalSend(apiText, displayText, mergedImages);
 
       // 清除待发送上下文
       if (context) {
@@ -608,7 +633,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
 
   /**
    * 对话回滚：删除目标消息及其后所有消息。
-   * 若目标为用户消息，将其原文恢复到输入框，便于修正后重发（重试场景）。
+   * 若目标为用户消息，将其原文（含图片）恢复到输入框，便于修正后重发（重试场景）。
    */
   const rollbackToMessage = useCallback((messageId: string) => {
     const convId = currentConversationIdRef.current;
@@ -618,13 +643,35 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     if (!conv || !target) return;
     dispatch({ type: 'ROLLBACK_MESSAGES', conversationId: convId, messageId });
     if (target.role === 'user') {
-      dispatch({ type: 'SET_RESTORED_INPUT', text: target.displayContent ?? target.content });
+      dispatch({
+        type: 'SET_RESTORED_INPUT',
+        text: target.displayContent ?? target.content,
+        images: target.images ?? null,
+      });
     }
   }, []);
 
   const clearRestoredInput = useCallback(() => {
-    dispatch({ type: 'SET_RESTORED_INPUT', text: null });
+    dispatch({ type: 'SET_RESTORED_INPUT', text: null, images: null });
   }, []);
+
+  /** 移除待发送网页上下文中的单张图片（图片全移除且无文字片段时，上下文即失去意义，整体清除） */
+  const removeContextImage = useCallback(
+    (index: number) => {
+      const ctx = stateRef.current.pendingContext;
+      if (!ctx?.images) return;
+      const images = ctx.images.filter((_, i) => i !== index);
+      if (!images.length && !ctx.selection) {
+        dispatch({ type: 'SET_PENDING_CONTEXT', context: null });
+        return;
+      }
+      dispatch({
+        type: 'SET_PENDING_CONTEXT',
+        context: { ...ctx, images: images.length ? images : undefined },
+      });
+    },
+    []
+  );
 
   /** 「附加当前页」：取当前标签页上下文并挂到输入卡片（发送时带完整正文） */
   const attachCurrentPage = useCallback(() => {
@@ -718,6 +765,7 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
         stopGeneration,
         createNewConversation,
         clearPendingContext,
+        removeContextImage,
         rollbackToMessage,
         clearRestoredInput,
         attachCurrentPage,

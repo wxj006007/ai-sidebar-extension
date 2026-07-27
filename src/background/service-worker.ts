@@ -5,7 +5,9 @@ import {
   CONTEXT_MENU_ID,
   CONTEXT_MENU_SUMMARIZE_ID,
   SYSTEM_PROMPT,
+  MAX_IMAGES_PER_MESSAGE,
 } from '../shared/constants';
+import { blobToCompressedDataUrl } from '../shared/image-utils';
 
 let sidePanelPort: chrome.runtime.Port | null = null;
 /** 右键触发后缓存的上下文，待 sidepanel 连接时下发 */
@@ -24,7 +26,7 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.create({
     id: CONTEXT_MENU_ID,
     title: '问 AI',
-    contexts: ['selection'],
+    contexts: ['selection', 'image'],
   });
   chrome.contextMenus.create({
     id: CONTEXT_MENU_SUMMARIZE_ID,
@@ -72,16 +74,31 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   return false;
 });
 
-/** 采集页面上下文：标题/URL/选中文本 + content script 智能提取的正文 */
+/** 抓取图片 URL 并压缩为 data URL；失败（防盗链/无法解码/超限）返回 null 由调用方剔除 */
+async function fetchImageAsDataUrl(url: string): Promise<string | null> {
+  try {
+    // fetch 同样支持 data:  scheme（页内内联图），统一走压缩链路
+    const resp = await fetch(url, { credentials: 'include' });
+    if (!resp.ok) return null;
+    const blob = await resp.blob();
+    return await blobToCompressedDataUrl(blob);
+  } catch {
+    return null;
+  }
+}
+
+/** 采集页面上下文：标题/URL/选中文本 + content script 智能提取的正文与选区图片 */
 async function collectPageContext(
   tab: chrome.tabs.Tab,
-  selectionText: string
+  selectionText: string,
+  extraImageUrls: string[] = []
 ): Promise<PageContext> {
   const context: PageContext = {
     selection: selectionText || '',
     title: tab.title || '',
     url: tab.url || '',
   };
+  const imageUrls: string[] = [...extraImageUrls];
   if (tab.id != null) {
     try {
       const resp: any = await chrome.tabs.sendMessage(tab.id, {
@@ -91,11 +108,21 @@ async function collectPageContext(
         // 以 content script 归一化后的选中文字为准（保证能在正文中定位）
         if (resp.context.selection) context.selection = resp.context.selection;
         if (resp.context.text) context.text = resp.context.text;
+        if (Array.isArray(resp.context.images)) {
+          for (const u of resp.context.images) {
+            if (typeof u === 'string' && u && !imageUrls.includes(u)) imageUrls.push(u);
+          }
+        }
       }
     } catch {
       // content script 未注入（如 chrome:// 页面），忽略
     }
   }
+  // 图片统一抓回压缩为 data URL：避免防盗链/登录态导致视觉 API 直接拉取失败
+  const limited = imageUrls.slice(0, MAX_IMAGES_PER_MESSAGE);
+  const dataUrls = await Promise.all(limited.map(fetchImageAsDataUrl));
+  const images = dataUrls.filter((u): u is string => !!u);
+  if (images.length) context.images = images;
   return context;
 }
 
@@ -106,7 +133,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (!isAsk && !isSummarize) return;
 
   if (isAsk) {
-    await dispatchAskWithSelection(tab, info.selectionText || '');
+    // 右键图片时 info.srcUrl 即图片地址；右键选中文字时 srcUrl 为空
+    await dispatchAskWithSelection(tab, info.selectionText || '', info.srcUrl ? [info.srcUrl] : []);
     return;
   }
 
@@ -130,11 +158,12 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
  */
 async function dispatchAskWithSelection(
   tab: chrome.tabs.Tab,
-  selectionText: string
+  selectionText: string,
+  extraImageUrls: string[] = []
 ): Promise<void> {
   if (!tab?.windowId) return;
   await openSidePanel(tab.windowId);
-  const context = await collectPageContext(tab, selectionText);
+  const context = await collectPageContext(tab, selectionText, extraImageUrls);
   if (sidePanelPort) {
     postToSidePanel({ type: MessageType.ASK_WITH_SELECTION, payload: context });
   } else {
@@ -383,7 +412,7 @@ async function fetchModels(
 // 发送消息 + SSE 流式
 // ---------------------------------------------------------------------------
 async function handleSendMessage(
-  payload: { text: string; history?: HistoryEntry[] },
+  payload: { text: string; images?: string[]; history?: HistoryEntry[] },
   port: chrome.runtime.Port
 ) {
   const settings = await getSettings();
@@ -396,7 +425,7 @@ async function handleSendMessage(
     return;
   }
 
-  const messages = buildMessages(payload.text, payload.history);
+  const messages = buildMessages(payload.text, payload.images, payload.history);
   const url = `${settings.baseUrl.replace(/\/+$/, '')}/chat/completions`;
 
   currentAbort = new AbortController();
@@ -530,22 +559,39 @@ function parseThinking(raw: string): { reasoning: string; content: string } {
  * 拼装 OpenAI messages：system + 历史 + 当前问题。
  * 网页上下文已在 sidepanel 发送前由 shared/context-format 烘焙进 text 与历史，
  * background 不再做二次拼接。
+ * 带图片时 user 消息使用 vision content 数组；纯文本保持 string（兼容纯文本模型）。
  */
+type ApiContent =
+  | string
+  | (
+      | { type: 'text'; text: string }
+      | { type: 'image_url'; image_url: { url: string } }
+    )[];
+
+function toApiContent(text: string, images?: string[]): ApiContent {
+  if (!images || !images.length) return text;
+  return [
+    { type: 'text', text },
+    ...images.map((url) => ({ type: 'image_url' as const, image_url: { url } })),
+  ];
+}
+
 function buildMessages(
   text: string,
+  images: string[] | undefined,
   history: HistoryEntry[] | undefined
-): { role: string; content: string }[] {
-  const messages: { role: string; content: string }[] = [
+): { role: string; content: ApiContent }[] {
+  const messages: { role: string; content: ApiContent }[] = [
     { role: 'system', content: SYSTEM_PROMPT },
   ];
 
   if (history && history.length) {
     for (const m of history) {
-      messages.push({ role: m.role, content: m.content });
+      messages.push({ role: m.role, content: toApiContent(m.content, m.images) });
     }
   }
 
-  messages.push({ role: 'user', content: text });
+  messages.push({ role: 'user', content: toApiContent(text, images) });
   return messages;
 }
 

@@ -72,6 +72,7 @@ function CodeBlock({ className, children }: { className?: string; children?: Rea
 export default function ChatMessageBubble({ message }: ChatMessageProps) {
   const [copied, setCopied] = useState(false);
   const [showReasoning, setShowReasoning] = useState(true);
+  const [previewImage, setPreviewImage] = useState<string | null>(null);
   const { rollbackToMessage } = useChat();
   const isUser = message.role === 'user';
   const hasReasoning = !!message.reasoning;
@@ -114,7 +115,24 @@ export default function ChatMessageBubble({ message }: ChatMessageProps) {
           </div>
         )}
         {isUser ? (
-          <p className="whitespace-pre-wrap">{message.displayContent || message.content}</p>
+          <div>
+            {message.images && message.images.length > 0 && (
+              <div className="flex flex-wrap justify-end gap-1.5 mb-1.5">
+                {message.images.map((url, i) => (
+                  <img
+                    key={i}
+                    src={url}
+                    alt={`图片 ${i + 1}`}
+                    className="max-w-[140px] max-h-[140px] object-cover rounded-lg border border-white/30 cursor-pointer hover:opacity-90 transition-opacity"
+                    onClick={() => setPreviewImage(url)}
+                  />
+                ))}
+              </div>
+            )}
+            {(message.displayContent || message.content) && (
+              <p className="whitespace-pre-wrap">{message.displayContent || message.content}</p>
+            )}
+          </div>
         ) : (
           <div className="prose prose-sm max-w-none prose-p:my-1 prose-pre:my-2 prose-code:text-pink-600 prose-code:before:content-none prose-code:after:content-none">
             <ReactMarkdown
@@ -172,6 +190,20 @@ export default function ChatMessageBubble({ message }: ChatMessageProps) {
           </div>
         )}
       </div>
+
+      {/* 图片点击放大预览（data URL 无法新标签打开，用遮罩层预览） */}
+      {previewImage && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4 cursor-zoom-out"
+          onClick={() => setPreviewImage(null)}
+        >
+          <img
+            src={previewImage}
+            alt="图片预览"
+            className="max-w-full max-h-full rounded-lg shadow-2xl"
+          />
+        </div>
+      )}
     </div>
   );
 }

@@ -3,6 +3,7 @@ export interface ChatMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;           // 实际发给 API 的完整内容（用户消息含已拼接的网页上下文）
   displayContent?: string;   // 气泡展示用原文（仅当与 content 不同时存在）
+  images?: string[];         // 附带的图片（data URL），用于气泡展示与多轮历史重发
   reasoning?: string;        // 模型思考过程（reasoning_content 或  标签提取）
   timestamp: number;
   isStreaming?: boolean;
@@ -29,6 +30,7 @@ export interface PageContext {
   title: string;       // 页面标题
   url: string;         // 页面 URL
   text?: string;       // 智能提取的页面正文
+  images?: string[];   // 选中区域内的图片 / 右键目标图片（background 已压缩为 data URL）
   attachFullPage?: boolean; // 显式附加整页（「附加当前页」/「总结当前页」），无视 pageContextMode 发全文
 }
 
@@ -59,6 +61,7 @@ export interface Settings {
 export interface HistoryEntry {
   role: 'user' | 'assistant';
   content: string;
+  images?: string[];   // 该轮携带的图片（data URL），随历史重发供视觉模型回看
 }
 
 // Message types for Chrome extension messaging
@@ -69,7 +72,7 @@ export interface ExtensionMessage {
 
 export enum MessageType {
   // Side Panel -> Background
-  SEND_MESSAGE = 'SEND_MESSAGE',          // payload: { text, history? }（text 已含拼接的网页上下文）
+  SEND_MESSAGE = 'SEND_MESSAGE',          // payload: { text, images?, history? }（text 已含拼接的网页上下文）
   STOP_GENERATION = 'STOP_GENERATION',
   CHECK_STATUS = 'CHECK_STATUS',
   GET_SETTINGS = 'GET_SETTINGS',

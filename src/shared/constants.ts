@@ -27,9 +27,21 @@ export const CONTEXT_MENU_SUMMARIZE_ID = 'summarize-page';
  */
 export const PAGE_TEXT_MAX_LENGTH = 32000;
 
+/** 单条消息最多携带的图片数（粘贴 + 网页选中合并计算） */
+export const MAX_IMAGES_PER_MESSAGE = 4;
+/** 选中网页内容时最多提取的图片数（content script 需手动同步此值） */
+export const MAX_SELECTION_IMAGES = 4;
+/** 原始图片体积上限（超出拒绝处理，避免解码卡死） */
+export const MAX_IMAGE_FILE_SIZE = 20 * 1024 * 1024;
+/** 图片压缩：长边上限（视觉模型推荐分辨率内，兼顾 base64 体积） */
+export const IMAGE_MAX_DIMENSION = 1280;
+/** 图片压缩：JPEG 质量 */
+export const IMAGE_JPEG_QUALITY = 0.85;
+
 export const SYSTEM_PROMPT =
-  '你是一个有用的 AI 助手。用户可能会提供网页上下文（标题、URL、用户在页面中选中的片段、片段上下文或页面正文）。' +
-  '当用户的问题针对选中片段时，片段上下文/页面正文仅供理解背景，请围绕片段本身回答。';
+  '你是一个有用的 AI 助手。用户可能会提供网页上下文（标题、URL、用户在页面中选中的片段、片段上下文或页面正文）以及图片。' +
+  '当用户的问题针对选中片段时，片段上下文/页面正文仅供理解背景，请围绕片段本身回答；' +
+  '当用户附带图片时，请结合图片内容回答。';
 
 /**
  * 对话历史滑动窗口：始终保留首轮问答（通常携带网页上下文），

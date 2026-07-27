@@ -1,6 +1,6 @@
 // Content Script：网页上下文采集 + 圆形悬浮按钮（FAB）+ 选中浮窗工具条
 // 作为自包含 IIFE 脚本部署（MV3 content_scripts 不支持 ES module）。
-// 注意：PAGE_TEXT_MAX_LENGTH 需与 src/shared/constants.ts 保持一致（当前 32000）；
+// 注意：PAGE_TEXT_MAX_LENGTH / MAX_SELECTION_IMAGES 需与 src/shared/constants.ts 保持一致；
 //       SETTINGS_KEY 需与 src/shared/constants.ts 的 STORAGE_KEYS.SETTINGS 保持一致；
 //       ASK_SELECTION 等消息 type 字符串需与 src/shared/types.ts 的 MessageType 保持一致。
 (function () {
@@ -8,6 +8,10 @@
 
   // 正文上限保护（防异常超大页面撑爆请求），正常文章全文发送
   var PAGE_TEXT_MAX_LENGTH = 32000;
+  // 选中区域最多提取的图片数（与 MAX_SELECTION_IMAGES 同步）
+  var MAX_SELECTION_IMAGES = 4;
+  // 小于该尺寸的图片视为图标/追踪像素，不提取
+  var MIN_IMAGE_SIZE = 60;
   var SIDE_PANEL_OPEN_KEY = 'side_panel_open';
   var FAB_TOP_RATIO_KEY = 'fab_top_ratio';
   var SETTINGS_KEY = 'ai_sidebar_settings';
@@ -56,6 +60,54 @@
     return normalizeText(text).slice(0, PAGE_TEXT_MAX_LENGTH);
   }
 
+  /**
+   * 提取选中区域内的图片 URL（绝对地址）：
+   * - 兼容懒加载（currentSrc 优先，回退 data-src 等占位属性）
+   * - 过滤小图标/追踪像素（以渲染尺寸或 natural 尺寸判断，未加载完成的不过滤）
+   * - 去重 + 限量；background 会再抓回压缩为 data URL
+   */
+  function extractSelectionImages() {
+    var urls = [];
+    var seen = {};
+    try {
+      var sel = window.getSelection();
+      if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return urls;
+      for (var r = 0; r < sel.rangeCount; r++) {
+        var frag = sel.getRangeAt(r).cloneContents();
+        if (!frag || !frag.querySelectorAll) continue;
+        var imgs = frag.querySelectorAll('img');
+        for (var i = 0; i < imgs.length; i++) {
+          var img = imgs[i];
+          var src =
+            img.currentSrc ||
+            img.src ||
+            img.getAttribute('data-src') ||
+            img.getAttribute('data-original') ||
+            img.getAttribute('data-lazy-src') ||
+            '';
+          if (!src || src.indexOf('data:') === 0) continue; // data: 内联图多为占位/图标
+          var abs;
+          try {
+            abs = new URL(src, location.href).href;
+          } catch (e) {
+            continue;
+          }
+          if (seen[abs]) continue;
+          // 尺寸过滤：naturalWidth 未就绪（0）时按渲染尺寸，都为 0 不过滤
+          var w = img.naturalWidth || img.width || 0;
+          var h = img.naturalHeight || img.height || 0;
+          if ((w > 0 && w < MIN_IMAGE_SIZE) || (h > 0 && h < MIN_IMAGE_SIZE)) continue;
+          seen[abs] = true;
+          urls.push(abs);
+          if (urls.length >= MAX_SELECTION_IMAGES) return urls;
+        }
+      }
+    } catch (e) {
+      // 选区异常时静默，返回已收集部分
+    }
+    return urls;
+  }
+
   function getPageContext() {
     var selection = '';
     try {
@@ -76,6 +128,7 @@
       title: document.title || '',
       url: location.href,
       text: mainText,
+      images: extractSelectionImages(),
     };
   }
 
