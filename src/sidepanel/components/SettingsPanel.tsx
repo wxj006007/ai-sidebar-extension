@@ -18,7 +18,11 @@ export default function SettingsPanel({ onClose }: Props) {
   const [saved, setSaved] = useState(false);
   // 正在行内编辑的模型 id 及其草稿
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editDraft, setEditDraft] = useState<{ alias: string; apiKey: string }>({ alias: '', apiKey: '' });
+  const [editDraft, setEditDraft] = useState<{ alias: string; apiKey: string; baseUrl: string }>({
+    alias: '',
+    apiKey: '',
+    baseUrl: '',
+  });
   // 标记本地是否有未保存改动，避免 background 下发的 SETTINGS_UPDATED 覆盖正在编辑的表单
   const dirtyRef = useRef(false);
 
@@ -76,18 +80,19 @@ export default function SettingsPanel({ onClose }: Props) {
 
   const startEdit = (m: SavedModel) => {
     setEditingId(m.id);
-    setEditDraft({ alias: m.alias || '', apiKey: m.apiKey || '' });
+    setEditDraft({ alias: m.alias || '', apiKey: m.apiKey || '', baseUrl: m.baseUrl || '' });
   };
 
   const saveEdit = () => {
     if (!editingId) return;
     const alias = editDraft.alias.trim();
     const apiKey = editDraft.apiKey.trim();
+    const baseUrl = editDraft.baseUrl.trim();
     setForm((prev) => ({
       ...prev,
       savedModels: prev.savedModels.map((m) =>
         m.id === editingId
-          ? { ...m, alias: alias || undefined, apiKey: apiKey || undefined }
+          ? { ...m, alias: alias || undefined, apiKey: apiKey || undefined, baseUrl: baseUrl || undefined }
           : m
       ),
     }));
@@ -105,7 +110,7 @@ export default function SettingsPanel({ onClose }: Props) {
     const result = await fetchModels(form.baseUrl.trim(), form.apiKey.trim());
     setFetching(false);
     if (result.error) {
-      setMsg({ type: 'err', text: `拉取失败: ${result.error}` });
+      setMsg({ type: 'err', text: `拉取失败：${result.error}` });
     } else if (result.models && result.models.length > 0) {
       setFetchedModels(result.models);
       setMsg({ type: 'ok', text: `拉取到 ${result.models.length} 个模型，点 + 收藏` });
@@ -115,16 +120,21 @@ export default function SettingsPanel({ onClose }: Props) {
   };
 
   const handleTestConnection = async () => {
-    if (!form.baseUrl.trim()) {
-      setMsg({ type: 'err', text: '请先填写 base_url' });
+    // 测试连接时使用当前激活模型的配置
+    const activeModel = form.savedModels.find(m => m.id === form.model);
+    const baseUrl = activeModel?.baseUrl || form.baseUrl;
+    const apiKey = activeModel?.apiKey || form.apiKey;
+
+    if (!baseUrl.trim()) {
+      setMsg({ type: 'err', text: '请先为当前激活模型配置 base_url' });
       return;
     }
     setTesting(true);
     setMsg(null);
-    const result = await testConnection(form.baseUrl.trim(), form.apiKey.trim());
+    const result = await testConnection(baseUrl.trim(), apiKey.trim());
     setTesting(false);
     if (result.error) {
-      setMsg({ type: 'err', text: `连接失败: ${result.error}` });
+      setMsg({ type: 'err', text: `连接失败：${result.error}` });
     } else if (result.modelCount !== undefined) {
       setMsg({ type: 'ok', text: `连接正常（检测到 ${result.modelCount} 个模型）` });
     } else {
@@ -157,6 +167,11 @@ export default function SettingsPanel({ onClose }: Props) {
     setMsg({ type: 'ok', text: `已恢复 ${site} 的悬浮窗` });
   };
 
+  // 获取当前激活模型的完整配置
+  const activeModel = form.model ? form.savedModels.find(m => m.id === form.model) : null;
+  const activeBaseUrl = activeModel?.baseUrl || '';
+  const activeApiKey = activeModel?.apiKey || '';
+
   return (
     <div className="flex-1 overflow-y-auto px-4 py-4 bg-gray-50">
       <div className="flex items-center justify-between mb-4">
@@ -173,39 +188,42 @@ export default function SettingsPanel({ onClose }: Props) {
       </div>
 
       <div className="space-y-4">
-        {/* Base URL */}
-        <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">Base URL</label>
-          <input
-            type="text"
-            value={form.baseUrl}
-            onChange={(e) => update('baseUrl', e.target.value)}
-            placeholder="https://api.example.com/v1"
-            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-          />
-          <p className="text-[10px] text-gray-400 mt-1">OpenAI 兼容接口地址，通常以 /v1 结尾</p>
-        </div>
-
-        {/* API Key */}
-        <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">API Key</label>
-          <input
-            type="password"
-            value={form.apiKey}
-            onChange={(e) => update('apiKey', e.target.value)}
-            placeholder="sk-..."
-            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
-          />
-        </div>
-
-        {/* 测试连接 */}
-        <button
-          onClick={handleTestConnection}
-          disabled={testing || !form.baseUrl.trim()}
-          className="w-full rounded-lg border border-primary-300 bg-primary-50 hover:bg-primary-100 disabled:opacity-50 disabled:cursor-not-allowed px-4 py-2 text-sm font-medium text-primary-700 transition-colors"
-        >
-          {testing ? '测试中...' : '测试连接'}
-        </button>
+        {/* 当前激活模型信息 */}
+        {form.model ? (
+          <div className={`rounded-lg border p-3 ${activeModel ? 'bg-green-50 border-green-200' : 'bg-yellow-50 border-yellow-200'}`}>
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-xs font-medium text-gray-700">
+                当前激活模型：<span className="font-bold">{form.model}</span>
+              </span>
+              {activeModel && (
+                <span className="text-[10px] bg-green-200 text-green-700 px-2 py-0.5 rounded-full">
+                  已配置
+                </span>
+              )}
+            </div>
+            <div className="text-[10px] text-gray-600 space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="min-w-[40px] text-gray-500">Base URL:</span>
+                <code className="text-xs bg-white px-2 py-0.5 rounded border flex-1 truncate">
+                  {activeBaseUrl || <span className="text-gray-400 italic">未配置（使用全局默认）</span>}
+                </code>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="min-w-[40px] text-gray-500">API Key:</span>
+                <span className="text-xs bg-white px-2 py-0.5 rounded border flex-1">
+                  {activeApiKey
+                    ? `${activeApiKey.substring(0, 4)}...${activeApiKey.substring(activeApiKey.length - 4)}`
+                    : <span className="text-gray-400 italic">未配置（使用全局默认）</span>
+                  }
+                </span>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-lg border border-yellow-200 bg-yellow-50 p-3">
+            <p className="text-xs text-yellow-700">尚未选择激活模型，请在下方选择一个模型</p>
+          </div>
+        )}
 
         {/* 模型管理区 */}
         <div className="pt-2 border-t border-gray-200">
@@ -321,7 +339,15 @@ export default function SettingsPanel({ onClose }: Props) {
                             className="shrink-0 text-[9px] px-1 py-0.5 rounded bg-violet-50 text-violet-600 border border-violet-100"
                             title="该模型使用独立 API Key"
                           >
-                            独立Key
+                            独立 Key
+                          </span>
+                        )}
+                        {m.baseUrl && (
+                          <span
+                            className="shrink-0 text-[9px] px-1 py-0.5 rounded bg-blue-50 text-blue-600 border border-blue-100 ml-1"
+                            title="该模型使用独立的 Base URL"
+                          >
+                            独立 URL
                           </span>
                         )}
                         {active && (
@@ -362,7 +388,7 @@ export default function SettingsPanel({ onClose }: Props) {
                       </div>
                     </div>
 
-                    {/* 行内编辑：别名 + 独立 API Key */}
+                    {/* 行内编辑：别名 + 独立 API Key + 独立 Base URL */}
                     {editing && (
                       <div className="px-3 pb-3 pt-1 bg-gray-50 border-t border-gray-100">
                         <label className="block text-[10px] font-medium text-gray-500 mb-1">别名</label>
@@ -374,13 +400,23 @@ export default function SettingsPanel({ onClose }: Props) {
                           className="w-full rounded-lg border border-gray-300 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent mb-2"
                         />
                         <label className="block text-[10px] font-medium text-gray-500 mb-1">
-                          独立 API Key（可选）
+                          独立 Base URL
+                        </label>
+                        <input
+                          type="text"
+                          value={editDraft.baseUrl}
+                          onChange={(e) => setEditDraft((d) => ({ ...d, baseUrl: e.target.value }))}
+                          placeholder="https://api.example.com/v1"
+                          className="w-full rounded-lg border border-gray-300 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent mb-2"
+                        />
+                        <label className="block text-[10px] font-medium text-gray-500 mb-1">
+                          独立 API Key
                         </label>
                         <input
                           type="password"
                           value={editDraft.apiKey}
                           onChange={(e) => setEditDraft((d) => ({ ...d, apiKey: e.target.value }))}
-                          placeholder="留空则使用上方全局 API Key"
+                          placeholder="sk-..."
                           className="w-full rounded-lg border border-gray-300 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
                         />
                         <div className="flex justify-end gap-2 mt-2">
@@ -405,7 +441,7 @@ export default function SettingsPanel({ onClose }: Props) {
             )}
           </div>
           <p className="text-[10px] text-gray-400 mt-1">
-            点击模型设为激活；铅笔图标编辑别名与独立 Key。修改后需点底部「保存设置」生效。
+            点击模型设为激活；铅笔图标编辑模型的别名、Base URL 与 API Key。修改后需点底部「保存设置」生效。
           </p>
         </div>
 

@@ -40,21 +40,22 @@ export type PageContextMode =
   | 'full'       // 片段 + 完整正文（长页面 token 消耗大）
   | 'selection'; // 仅选中片段（最省 token，指代类问题可能答不准）
 
-/** 收藏的模型：支持别名与模型级独立配置 */
+/** 收藏的模型：支持别名、独立的 base_url 和 api_key */
 export interface SavedModel {
   id: string;         // API 调用使用的模型 ID（唯一键）
   alias?: string;     // 用户自定义显示名（UI 展示优先于 id）
-  apiKey?: string;    // 该模型专用 API Key（为空则使用全局 apiKey）
+  baseUrl?: string;   // 该模型专用的 base_url（为空则使用全局 baseUrl）
+  apiKey?: string;    // 该模型专用的 API Key（为空则使用全局 apiKey）
 }
 
 /** API 配置 */
 export interface Settings {
-  baseUrl: string;
-  apiKey: string;
-  model: string;            // 当前激活模型 id（应为 savedModels 之一，或空）
+  baseUrl: string;            // 全局默认 base_url
+  apiKey: string;             // 全局默认 apiKey
+  model: string;              // 当前激活模型 id（应为 savedModels 之一，或空）
   pageContextMode: PageContextMode; // 右键问 AI 时附带的页面上下文范围
-  savedModels: SavedModel[]; // 用户收藏的模型列表（持久化、可编辑、可删）
-  hiddenFabSites: string[]; // 用户通过悬浮窗小叉叉隐藏的站点 hostname 列表
+  savedModels: SavedModel[];  // 用户收藏的模型列表（持久化、可编辑、可删）
+  hiddenFabSites: string[];   // 用户通过悬浮窗小叉叉隐藏的站点 hostname 列表
 }
 
 /** 历史消息（发给后端拼 OpenAI messages 用） */

@@ -278,7 +278,14 @@ async function handleSidePanelMessage(message: ExtensionMessage, port: chrome.ru
 
     case MessageType.FETCH_MODELS: {
       const { baseUrl, apiKey } = message.payload || {};
-      const result = await fetchModels(baseUrl, apiKey);
+      // 若未传配置则用全局默认值
+      if (!baseUrl || !apiKey) {
+        const settings = await getSettings();
+        const config = resolveModelConfig(settings);
+        baseUrl && (config.baseUrl = baseUrl);
+        apiKey && (config.apiKey = apiKey);
+      }
+      const result = await fetchModels(baseUrl || '', apiKey || '');
       port.postMessage({ type: MessageType.MODELS_RESULT, payload: result });
       break;
     }
@@ -355,14 +362,17 @@ async function saveSettings(settings: Settings): Promise<void> {
   await chrome.storage.local.set({ [STORAGE_KEYS.SETTINGS]: settings });
 }
 
-/** 解析当前激活模型实际使用的 API Key：模型级独立 Key 优先，其次全局 Key */
-function resolveApiKey(settings: Settings): string {
+/** 解析当前激活模型实际使用的配置：模型级的 baseUrl/apiKey 优先，其次全局配置 */
+function resolveModelConfig(settings: Settings): { baseUrl: string; apiKey: string } {
   const active = settings.savedModels.find((m) => m.id === settings.model);
-  return active?.apiKey || settings.apiKey || '';
+  const baseUrl = active?.baseUrl || settings.baseUrl || '';
+  const apiKey = active?.apiKey || settings.apiKey || '';
+  return { baseUrl, apiKey };
 }
 
 function isReady(settings: Settings): boolean {
-  return !!(settings.baseUrl && resolveApiKey(settings) && settings.model);
+  const { baseUrl, apiKey } = resolveModelConfig(settings);
+  return !!(baseUrl && apiKey && settings.model);
 }
 
 /**
@@ -416,8 +426,8 @@ async function handleSendMessage(
   port: chrome.runtime.Port
 ) {
   const settings = await getSettings();
-  const apiKey = resolveApiKey(settings);
-  if (!settings.baseUrl || !apiKey || !settings.model) {
+  const { baseUrl, apiKey } = resolveModelConfig(settings);
+  if (!baseUrl || !apiKey || !settings.model) {
     postToPort(port, {
       type: MessageType.RECEIVE_REPLY_ERROR,
       payload: { message: '请先在设置中配置 base_url / api_key / model' },
@@ -426,7 +436,7 @@ async function handleSendMessage(
   }
 
   const messages = buildMessages(payload.text, payload.images, payload.history);
-  const url = `${settings.baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  const url = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
 
   currentAbort = new AbortController();
   let full = '';
