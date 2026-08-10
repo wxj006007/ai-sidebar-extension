@@ -149,20 +149,48 @@ export default function SettingsPanel({ onClose }: Props) {
   };
 
   /**
-   * 模型类操作（增删改/激活）统一即时保存：以已保存 settings 为基底只覆盖模型字段，
-   * 并同步本地表单，避免未保存的其他设置被回写覆盖（与 restoreSite 同一模式）。
+   * 配置数据序列化字节数预检：Chrome storage.local 单条 key 上限 8KB（QUOTA_BYTES_PER_ITEM），
+   * 预留余量提前警告，避免保存到临界才失败。
    */
-  const commitModels = (nextModels: SavedModel[], nextModel: string) => {
+  const storageSizeWarning = (s: Settings): string | null => {
+    try {
+      const bytes = new Blob([JSON.stringify(s)]).size;
+      if (bytes > 7500) {
+        return `配置数据已达 ${(bytes / 1024).toFixed(1)}KB，接近 Chrome 单条存储上限（8KB）。请减少模型数量或清理「悬浮窗」隐藏站点，否则可能保存失败。`;
+      }
+    } catch {
+      // 忽略序列化异常
+    }
+    return null;
+  };
+
+  /**
+   * 模型类操作（增删改/激活）统一即时保存：以已保存 settings 为基底只覆盖模型字段。
+   * 成功时同步本地表单；失败时回滚模型字段（保留其他未保存改动）并返回 false，
+   * 由调用方决定是否继续（如保持编辑/添加表单打开）。
+   */
+  const commitModels = async (nextModels: SavedModel[], nextModel: string): Promise<boolean> => {
     const next: Settings = { ...state.settings, savedModels: nextModels, model: nextModel };
-    saveSettings(next);
+    const warn = storageSizeWarning(next);
+    const result = await saveSettings(next);
+    if (!result.ok) {
+      setForm((prev) => ({
+        ...prev,
+        savedModels: state.settings.savedModels,
+        model: state.settings.model,
+      }));
+      setMsg({ type: 'err', text: result.error || '保存失败' });
+      return false;
+    }
+    if (warn) setMsg({ type: 'err', text: warn });
     setForm((prev) => ({ ...prev, savedModels: nextModels, model: nextModel }));
-    return next;
+    return true;
   };
 
   // -------------------------------------------------------------------------
   // 模型：添加
   // -------------------------------------------------------------------------
-  const handleAddModel = () => {
+  const handleAddModel = async () => {
     const id = addDraft.id.trim();
     if (!id) {
       setMsg({ type: 'err', text: '请填写模型 ID（必填）' });
@@ -180,7 +208,8 @@ export default function SettingsPanel({ onClose }: Props) {
     };
     // 尚无激活模型时自动激活刚添加的
     const nextModel = form.model || id;
-    commitModels([...form.savedModels, model], nextModel);
+    const ok = await commitModels([...form.savedModels, model], nextModel);
+    if (!ok) return; // 保存失败：保持表单打开，用户可修改后重试
     setShowAddForm(false);
     setAddDraft(EMPTY_DRAFT);
     setMsg({ type: 'ok', text: `已添加模型「${model.alias || model.id}」` });
@@ -194,7 +223,7 @@ export default function SettingsPanel({ onClose }: Props) {
     setEditDraft({ alias: m.alias || '', baseUrl: m.baseUrl || '', apiKey: m.apiKey || '' });
   };
 
-  const saveEdit = () => {
+  const saveEdit = async () => {
     if (!editingId) return;
     const nextModels = form.savedModels.map((m) =>
       m.id === editingId
@@ -207,7 +236,8 @@ export default function SettingsPanel({ onClose }: Props) {
           }
         : m
     );
-    commitModels(nextModels, form.model);
+    const ok = await commitModels(nextModels, form.model);
+    if (!ok) return; // 保存失败：保持编辑表单打开
     setEditingId(null);
     setMsg({ type: 'ok', text: '模型配置已更新' });
   };
@@ -215,10 +245,10 @@ export default function SettingsPanel({ onClose }: Props) {
   // -------------------------------------------------------------------------
   // 模型：激活 / 删除
   // -------------------------------------------------------------------------
-  const activateModel = (id: string) => {
+  const activateModel = async (id: string) => {
     if (form.model === id) return;
-    commitModels(form.savedModels, id);
-    setMsg({ type: 'ok', text: '已切换激活模型' });
+    const ok = await commitModels(form.savedModels, id);
+    if (ok) setMsg({ type: 'ok', text: '已切换激活模型' });
   };
 
   const requestRemoveModel = (id: string) => {
@@ -233,12 +263,12 @@ export default function SettingsPanel({ onClose }: Props) {
     }
   };
 
-  const removeModel = (id: string) => {
+  const removeModel = async (id: string) => {
     if (editingId === id) setEditingId(null);
     const nextModels = form.savedModels.filter((m) => m.id !== id);
     const nextModel = form.model === id ? nextModels[0]?.id || '' : form.model;
-    commitModels(nextModels, nextModel);
-    setMsg({ type: 'ok', text: '模型已删除' });
+    const ok = await commitModels(nextModels, nextModel);
+    if (ok) setMsg({ type: 'ok', text: '模型已删除' });
   };
 
   // -------------------------------------------------------------------------
@@ -265,11 +295,10 @@ export default function SettingsPanel({ onClose }: Props) {
   };
 
   /** 从拉取结果添加（继承全局配置，即无独立 baseUrl/apiKey） */
-  const addFetched = (id: string) => {
+  const addFetched = async (id: string) => {
     if (form.savedModels.some((m) => m.id === id)) return;
-    const nextModels = [...form.savedModels, { id }];
-    commitModels(nextModels, form.model || id);
-    setMsg({ type: 'ok', text: `已添加模型「${id}」` });
+    const ok = await commitModels([...form.savedModels, { id }], form.model || id);
+    if (ok) setMsg({ type: 'ok', text: `已添加模型「${id}」` });
   };
 
   const runTest = async (baseUrl: string, apiKey: string) => {
@@ -297,20 +326,35 @@ export default function SettingsPanel({ onClose }: Props) {
     void runTest(baseUrl, apiKey);
   };
 
-  const handleSave = () => {
-    saveSettings(form);
+  const handleSave = async () => {
+    const warn = storageSizeWarning(form);
+    const result = await saveSettings(form);
     dirtyRef.current = false;
+    if (!result.ok) {
+      setSaved(false);
+      setMsg({ type: 'err', text: result.error || '保存失败' });
+      return;
+    }
+    if (warn) {
+      setSaved(false);
+      setMsg({ type: 'err', text: warn });
+      return;
+    }
     setSaved(true);
     setMsg({ type: 'ok', text: '已保存' });
   };
 
   // 恢复某站点悬浮窗显示：立即生效（独立于表单 dirty 流程）
-  const restoreSite = (site: string) => {
+  const restoreSite = async (site: string) => {
     const next: Settings = {
       ...state.settings,
       hiddenFabSites: state.settings.hiddenFabSites.filter((s) => s !== site),
     };
-    saveSettings(next);
+    const result = await saveSettings(next);
+    if (!result.ok) {
+      setMsg({ type: 'err', text: result.error || '保存失败' });
+      return;
+    }
     // 同步到本地表单，避免未保存的表单回写覆盖
     setForm((prev) => ({ ...prev, hiddenFabSites: next.hiddenFabSites }));
     setMsg({ type: 'ok', text: `已恢复 ${site} 的悬浮窗` });
@@ -330,6 +374,19 @@ export default function SettingsPanel({ onClose }: Props) {
           </svg>
         </button>
       </div>
+
+      {/* 操作反馈：置于顶部，任何操作（添加/编辑模型、测试连接、保存）的提示都可见 */}
+      {msg && (
+        <p
+          className={`text-xs mb-3 px-3 py-2 rounded-lg ${
+            msg.type === 'ok'
+              ? 'text-green-700 bg-green-50 border border-green-200'
+              : 'text-red-700 bg-red-50 border border-red-200'
+          }`}
+        >
+          {msg.text}
+        </p>
+      )}
 
       <div className="space-y-4">
         {/* ============ 全局 API 配置 ============ */}
@@ -761,12 +818,6 @@ export default function SettingsPanel({ onClose }: Props) {
             )}
           </div>
         </Section>
-
-        {msg && (
-          <p className={`text-xs ${msg.type === 'ok' ? 'text-green-600' : 'text-red-600'}`}>
-            {msg.text}
-          </p>
-        )}
 
         <button
           onClick={handleSave}

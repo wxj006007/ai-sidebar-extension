@@ -11,6 +11,8 @@ export default function ModelSwitcher({ onOpenSettings }: Props) {
   const { settings } = state;
   const [open, setOpen] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  // 保存失败提示（浮层内展示）
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   // 删除二次确认：第一次点击进入确认态，2.5s 内再次点击才真正删除
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const confirmTimerRef = useRef<number | null>(null);
@@ -27,11 +29,12 @@ export default function ModelSwitcher({ onOpenSettings }: Props) {
     return () => document.removeEventListener('mousedown', handler);
   }, [open]);
 
-  // 浮层关闭时清理确认态
+  // 浮层关闭时清理确认态与错误提示
   useEffect(() => {
     if (!open && confirmTimerRef.current) {
       window.clearTimeout(confirmTimerRef.current);
       setConfirmId(null);
+      setErrorMsg(null);
     }
   }, [open]);
 
@@ -41,8 +44,15 @@ export default function ModelSwitcher({ onOpenSettings }: Props) {
     };
   }, []);
 
-  const persist = (next: Partial<Settings>) => {
-    saveSettings({ ...settings, ...next });
+  /** 即时保存并等待回执；失败时在浮层内提示（UI 基于 settings 渲染，未保存的变更不会显示） */
+  const persist = async (next: Partial<Settings>) => {
+    const merged: Settings = { ...settings, ...next };
+    const result = await saveSettings(merged);
+    if (!result.ok) {
+      setErrorMsg(result.error || '保存失败');
+    } else {
+      setErrorMsg(null);
+    }
   };
 
   const activate = (m: SavedModel) => {
@@ -177,6 +187,12 @@ export default function ModelSwitcher({ onOpenSettings }: Props) {
               })
             )}
           </div>
+
+          {errorMsg && (
+            <p className="px-3 py-1.5 text-[10px] text-red-600 bg-red-50 border-t border-red-100 leading-relaxed">
+              {errorMsg}
+            </p>
+          )}
 
           <button
             onClick={() => {

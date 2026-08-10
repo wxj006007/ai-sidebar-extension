@@ -66,8 +66,11 @@ chrome.runtime.onMessage.addListener((message, sender) => {
           ...settings,
           hiddenFabSites: [...settings.hiddenFabSites, hostname],
         };
-        await saveSettings(next);
-        postToSidePanel({ type: MessageType.SETTINGS_UPDATED, payload: next });
+        const result = await saveSettings(next);
+        // 保存成功才广播，失败静默（不影响页面主流程）
+        if (result.ok) {
+          postToSidePanel({ type: MessageType.SETTINGS_UPDATED, payload: next });
+        }
       });
     }
   }
@@ -265,7 +268,15 @@ async function handleSidePanelMessage(message: ExtensionMessage, port: chrome.ru
 
     case MessageType.SAVE_SETTINGS: {
       const settings: Settings = { ...DEFAULT_SETTINGS, ...(message.payload || {}) };
-      await saveSettings(settings);
+      const result = await saveSettings(settings);
+      if (!result.ok) {
+        // 保存失败（如存储配额超限）：明确回传错误，前端据此提示并回滚，避免"没反应"
+        postToPort(port, {
+          type: MessageType.SETTINGS_SAVE_ERROR,
+          payload: { message: result.error },
+        });
+        break;
+      }
       port.postMessage({ type: MessageType.SETTINGS_UPDATED, payload: settings });
       // 保存后重新评估就绪状态
       const ready = isReady(settings);
@@ -358,8 +369,19 @@ async function getSettings(): Promise<Settings> {
   });
 }
 
-async function saveSettings(settings: Settings): Promise<void> {
-  await chrome.storage.local.set({ [STORAGE_KEYS.SETTINGS]: settings });
+async function saveSettings(settings: Settings): Promise<{ ok: boolean; error?: string }> {
+  try {
+    await chrome.storage.local.set({ [STORAGE_KEYS.SETTINGS]: settings });
+    return { ok: true };
+  } catch (e: any) {
+    // Chrome 存储配额：单条 key 上限 8KB（QUOTA_BYTES_PER_ITEM）、总量 10MB（QUOTA_BYTES）。
+    // 超限时 set() 会 reject，若不加处理则上层静默失败，前端表现为"点了没反应"。
+    const raw = String(e?.message || e || '');
+    const message = /quota/i.test(raw)
+      ? '存储空间不足（Chrome 存储配额限制：单条配置上限 8KB / 总容量 10MB），请减少模型数量或清理对话历史'
+      : `保存失败：${raw}`;
+    return { ok: false, error: message };
+  }
 }
 
 /** 解析当前激活模型实际使用的配置：模型级的 baseUrl/apiKey 优先，其次全局配置 */

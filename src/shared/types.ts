@@ -88,6 +88,7 @@ export enum MessageType {
   RECEIVE_REPLY_ERROR = 'RECEIVE_REPLY_ERROR',    // payload: { message }
   STATUS_UPDATE = 'STATUS_UPDATE',
   SETTINGS_UPDATED = 'SETTINGS_UPDATED',          // payload: Settings
+  SETTINGS_SAVE_ERROR = 'SETTINGS_SAVE_ERROR',    // payload: { message }（保存失败，如存储配额超限）
   MODELS_RESULT = 'MODELS_RESULT',                // payload: { models?, error? }
   TEST_RESULT = 'TEST_RESULT',                    // payload: { ok, error?, modelCount? }（仅连通性结果，不回传列表）
   ASK_WITH_SELECTION = 'ASK_WITH_SELECTION',      // payload: PageContext（右键触发，预填上下文）

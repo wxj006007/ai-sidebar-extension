@@ -200,7 +200,7 @@ interface ChatContextValue {
   clearRestoredInput: () => void;
   attachCurrentPage: () => Promise<boolean>;
   summarizeCurrentPage: () => Promise<void>;
-  saveSettings: (settings: Settings) => void;
+  saveSettings: (settings: Settings) => Promise<{ ok: boolean; error?: string }>;
   fetchModels: (baseUrl: string, apiKey: string) => Promise<{ models?: string[]; error?: string }>;
   testConnection: (baseUrl: string, apiKey: string) => Promise<{ ok: boolean; error?: string; modelCount?: number }>;
   currentConversation: Conversation | null;
@@ -701,11 +701,44 @@ export function ChatProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  /**
+   * 保存设置并等待 background 回执（成功 SETTINGS_UPDATED / 失败 SETTINGS_SAVE_ERROR）。
+   * 返回结果供调用方提示错误或回滚；不 await 的旧调用（fire-and-forget）不受影响。
+   */
   const saveSettings = useCallback((settings: Settings) => {
-    if (!portRef.current) {
-      reconnectRef.current();
-    }
-    portRef.current?.postMessage({ type: MessageType.SAVE_SETTINGS, payload: settings });
+    return new Promise<{ ok: boolean; error?: string }>((resolve) => {
+      if (!portRef.current) {
+        reconnectRef.current();
+      }
+      const port = portRef.current;
+      if (!port) {
+        resolve({ ok: false, error: '未连接到 background' });
+        return;
+      }
+      let settled = false;
+      let timer: number | undefined;
+      const cleanup = () => {
+        port.onMessage.removeListener(listener);
+        if (timer) window.clearTimeout(timer);
+      };
+      const finish = (ok: boolean, error?: string) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve({ ok, error });
+      };
+      const listener = (msg: ExtensionMessage) => {
+        if (msg.type === MessageType.SETTINGS_UPDATED) {
+          finish(true);
+        } else if (msg.type === MessageType.SETTINGS_SAVE_ERROR) {
+          finish(false, msg.payload?.message || '保存失败');
+        }
+      };
+      port.onMessage.addListener(listener);
+      // 兜底超时：background 无回执（如 service worker 异常）时避免前端永久等待
+      timer = window.setTimeout(() => finish(false, '保存超时，请重试'), 10000);
+      port.postMessage({ type: MessageType.SAVE_SETTINGS, payload: settings });
+    });
   }, []);
 
   const fetchModels = useCallback((baseUrl: string, apiKey: string) => {
