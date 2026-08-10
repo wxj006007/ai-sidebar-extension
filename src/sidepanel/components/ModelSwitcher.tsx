@@ -56,39 +56,39 @@ export default function ModelSwitcher({ onOpenSettings }: Props) {
   };
 
   const activate = (m: SavedModel) => {
-    persist({ model: m.id });
+    persist({ model: m.uid });
     setOpen(false);
   };
 
   const remove = (m: SavedModel) => {
-    const nextModels = settings.savedModels.filter((x) => x.id !== m.id);
-    const nextModel = settings.model === m.id ? nextModels[0]?.id || '' : settings.model;
+    const nextModels = settings.savedModels.filter((x) => x.uid !== m.uid);
+    const nextModel = settings.model === m.uid ? nextModels[0]?.uid || '' : settings.model;
     persist({ savedModels: nextModels, model: nextModel });
   };
 
   /** 删除二次确认：首次点击进入确认态，再次点击执行删除 */
   const requestRemove = (m: SavedModel, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (confirmId === m.id) {
+    if (confirmId === m.uid) {
       if (confirmTimerRef.current) window.clearTimeout(confirmTimerRef.current);
       setConfirmId(null);
       remove(m);
     } else {
-      setConfirmId(m.id);
+      setConfirmId(m.uid);
       if (confirmTimerRef.current) window.clearTimeout(confirmTimerRef.current);
       confirmTimerRef.current = window.setTimeout(() => setConfirmId(null), 2500);
     }
   };
 
-  const activeModel = settings.savedModels.find((m) => m.id === settings.model);
-  const currentLabel = activeModel?.alias || settings.model || '选择模型';
+  const activeModel = settings.savedModels.find((m) => m.uid === settings.model);
+  const currentLabel = activeModel?.alias || activeModel?.id || '选择模型';
 
   return (
     <div className="relative" ref={wrapperRef}>
       <button
         onClick={() => setOpen((v) => !v)}
         className="flex items-center gap-1 max-w-[180px] pl-2 pr-1.5 py-1 rounded-full hover:bg-gray-100 transition-colors"
-        title={settings.model ? `切换模型（${settings.model}）` : '切换模型'}
+        title={currentLabel}
       >
         <span className="w-1.5 h-1.5 rounded-full bg-gradient-to-br from-primary-500 to-violet-500 shrink-0" />
         <span className="text-xs text-gray-600 truncate" title={currentLabel}>
@@ -117,12 +117,12 @@ export default function ModelSwitcher({ onOpenSettings }: Props) {
               </p>
             ) : (
               settings.savedModels.map((m) => {
-                const active = settings.model === m.id;
+                const active = settings.model === m.uid;
                 const label = m.alias || m.id;
-                const confirming = confirmId === m.id;
+                const confirming = confirmId === m.uid;
                 return (
                   <div
-                    key={m.id}
+                    key={m.uid}
                     onClick={() => activate(m)}
                     className={`group flex items-center justify-between px-3 py-2 cursor-pointer transition-colors ${
                       active ? 'bg-primary-50' : 'hover:bg-gray-50'

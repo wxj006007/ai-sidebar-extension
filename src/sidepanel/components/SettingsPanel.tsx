@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { v4 as uuidv4 } from 'uuid';
 import { useChat } from '../context/ChatContext';
 import { Settings, SavedModel } from '../../shared/types';
 
@@ -111,15 +112,15 @@ export default function SettingsPanel({ onClose }: Props) {
   // 添加模型表单
   const [showAddForm, setShowAddForm] = useState(false);
   const [addDraft, setAddDraft] = useState<ModelDraft>(EMPTY_DRAFT);
-  // 正在编辑的模型 id 及其草稿
-  const [editingId, setEditingId] = useState<string | null>(null);
+  // 正在编辑的模型 uid 及其草稿
+  const [editingUid, setEditingUid] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<Omit<ModelDraft, 'id'>>({
     alias: '',
     baseUrl: '',
     apiKey: '',
   });
-  // 删除二次确认
-  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  // 删除二次确认（按 uid，允许同名模型各自独立删除）
+  const [confirmRemoveUid, setConfirmRemoveUid] = useState<string | null>(null);
   const confirmTimerRef = useRef<number | null>(null);
   // 标记本地是否有未保存改动，避免 background 下发的 SETTINGS_UPDATED 覆盖正在编辑的表单
   const dirtyRef = useRef(false);
@@ -196,18 +197,16 @@ export default function SettingsPanel({ onClose }: Props) {
       setMsg({ type: 'err', text: '请填写模型 ID（必填）' });
       return;
     }
-    if (form.savedModels.some((m) => m.id === id)) {
-      setMsg({ type: 'err', text: `模型 ${id} 已在列表中` });
-      return;
-    }
+    // 允许重复 ID：不同网关/分组可能使用同名模型，靠 uid 区分实例
     const model: SavedModel = {
+      uid: uuidv4(),
       id,
       ...(addDraft.alias.trim() ? { alias: addDraft.alias.trim() } : {}),
       ...(addDraft.baseUrl.trim() ? { baseUrl: addDraft.baseUrl.trim() } : {}),
       ...(addDraft.apiKey.trim() ? { apiKey: addDraft.apiKey.trim() } : {}),
     };
     // 尚无激活模型时自动激活刚添加的
-    const nextModel = form.model || id;
+    const nextModel = form.model || model.uid;
     const ok = await commitModels([...form.savedModels, model], nextModel);
     if (!ok) return; // 保存失败：保持表单打开，用户可修改后重试
     setShowAddForm(false);
@@ -219,14 +218,14 @@ export default function SettingsPanel({ onClose }: Props) {
   // 模型：编辑
   // -------------------------------------------------------------------------
   const startEdit = (m: SavedModel) => {
-    setEditingId(m.id);
+    setEditingUid(m.uid);
     setEditDraft({ alias: m.alias || '', baseUrl: m.baseUrl || '', apiKey: m.apiKey || '' });
   };
 
   const saveEdit = async () => {
-    if (!editingId) return;
+    if (!editingUid) return;
     const nextModels = form.savedModels.map((m) =>
-      m.id === editingId
+      m.uid === editingUid
         ? {
             ...m,
             // 清空某字段 = 移除独立配置，回退使用全局默认
@@ -238,35 +237,35 @@ export default function SettingsPanel({ onClose }: Props) {
     );
     const ok = await commitModels(nextModels, form.model);
     if (!ok) return; // 保存失败：保持编辑表单打开
-    setEditingId(null);
+    setEditingUid(null);
     setMsg({ type: 'ok', text: '模型配置已更新' });
   };
 
   // -------------------------------------------------------------------------
   // 模型：激活 / 删除
   // -------------------------------------------------------------------------
-  const activateModel = async (id: string) => {
-    if (form.model === id) return;
-    const ok = await commitModels(form.savedModels, id);
+  const activateModel = async (uid: string) => {
+    if (form.model === uid) return;
+    const ok = await commitModels(form.savedModels, uid);
     if (ok) setMsg({ type: 'ok', text: '已切换激活模型' });
   };
 
-  const requestRemoveModel = (id: string) => {
-    if (confirmRemoveId === id) {
+  const requestRemoveModel = (uid: string) => {
+    if (confirmRemoveUid === uid) {
       if (confirmTimerRef.current) window.clearTimeout(confirmTimerRef.current);
-      setConfirmRemoveId(null);
-      removeModel(id);
+      setConfirmRemoveUid(null);
+      void removeModel(uid);
     } else {
-      setConfirmRemoveId(id);
+      setConfirmRemoveUid(uid);
       if (confirmTimerRef.current) window.clearTimeout(confirmTimerRef.current);
-      confirmTimerRef.current = window.setTimeout(() => setConfirmRemoveId(null), 2500);
+      confirmTimerRef.current = window.setTimeout(() => setConfirmRemoveUid(null), 2500);
     }
   };
 
-  const removeModel = async (id: string) => {
-    if (editingId === id) setEditingId(null);
-    const nextModels = form.savedModels.filter((m) => m.id !== id);
-    const nextModel = form.model === id ? nextModels[0]?.id || '' : form.model;
+  const removeModel = async (uid: string) => {
+    if (editingUid === uid) setEditingUid(null);
+    const nextModels = form.savedModels.filter((m) => m.uid !== uid);
+    const nextModel = form.model === uid ? nextModels[0]?.uid || '' : form.model;
     const ok = await commitModels(nextModels, nextModel);
     if (ok) setMsg({ type: 'ok', text: '模型已删除' });
   };
@@ -294,10 +293,15 @@ export default function SettingsPanel({ onClose }: Props) {
     }
   };
 
-  /** 从拉取结果添加（继承全局配置，即无独立 baseUrl/apiKey） */
+  /**
+   * 从拉取结果添加（继承全局配置，即无独立 baseUrl/apiKey）。
+   * 「已添加」按 id 判断：拉取来自当前全局网关，同网关下同名模型即视为已添加。
+   */
   const addFetched = async (id: string) => {
     if (form.savedModels.some((m) => m.id === id)) return;
-    const ok = await commitModels([...form.savedModels, { id }], form.model || id);
+    const model: SavedModel = { uid: uuidv4(), id };
+    // 尚无激活模型时自动激活刚添加的
+    const ok = await commitModels([...form.savedModels, model], form.model || model.uid);
     if (ok) setMsg({ type: 'ok', text: `已添加模型「${id}」` });
   };
 
@@ -440,7 +444,7 @@ export default function SettingsPanel({ onClose }: Props) {
                 <button
                   onClick={() => {
                     setShowAddForm(true);
-                    setEditingId(null);
+                    setEditingUid(null);
                   }}
                   className="flex items-center gap-1 text-[11px] font-medium text-primary-600 hover:text-primary-700 transition-colors"
                 >
@@ -562,18 +566,18 @@ export default function SettingsPanel({ onClose }: Props) {
               </p>
             ) : (
               form.savedModels.map((m) => {
-                const active = form.model === m.id;
-                const editing = editingId === m.id;
-                const confirming = confirmRemoveId === m.id;
+                const active = form.model === m.uid;
+                const editing = editingUid === m.uid;
+                const confirming = confirmRemoveUid === m.uid;
                 return (
                   <div
-                    key={m.id}
+                    key={m.uid}
                     className={`border-b border-gray-100 last:border-b-0 ${active ? 'bg-primary-50/40' : ''}`}
                   >
                     {/* 模型行 */}
                     <div className="flex items-center justify-between px-3 py-2">
                       <button
-                        onClick={() => activateModel(m.id)}
+                        onClick={() => activateModel(m.uid)}
                         className="flex items-center gap-2 flex-1 min-w-0 text-left"
                         title={active ? '当前激活模型' : '点击设为激活模型'}
                       >
@@ -601,7 +605,7 @@ export default function SettingsPanel({ onClose }: Props) {
                         {m.baseUrl && (
                           <span
                             className="shrink-0 text-[9px] px-1 py-0.5 rounded bg-blue-50 text-blue-600 border border-blue-100 ml-1"
-                            title="该模型使用独立的 Base URL"
+                            title={m.baseUrl}
                           >
                             独立 URL
                           </span>
@@ -617,7 +621,7 @@ export default function SettingsPanel({ onClose }: Props) {
                       </button>
                       <div className="flex items-center gap-0.5 shrink-0 ml-2">
                         <button
-                          onClick={() => (editing ? setEditingId(null) : startEdit(m))}
+                          onClick={() => (editing ? setEditingUid(null) : startEdit(m))}
                           className={`p-1 rounded transition-colors ${
                             editing
                               ? 'text-primary-600 bg-primary-50'
@@ -635,7 +639,7 @@ export default function SettingsPanel({ onClose }: Props) {
                           </svg>
                         </button>
                         <button
-                          onClick={() => requestRemoveModel(m.id)}
+                          onClick={() => requestRemoveModel(m.uid)}
                           className={`px-1 py-0.5 rounded transition-all text-[10px] ${
                             confirming
                               ? 'bg-red-500 text-white px-1.5'
@@ -705,7 +709,7 @@ export default function SettingsPanel({ onClose }: Props) {
                             </button>
                             <div className="flex gap-2">
                               <button
-                                onClick={() => setEditingId(null)}
+                                onClick={() => setEditingUid(null)}
                                 className="px-2.5 py-1 text-[11px] text-gray-500 hover:text-gray-700 transition-colors"
                               >
                                 取消

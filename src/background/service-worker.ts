@@ -1,4 +1,4 @@
-import { MessageType, ExtensionMessage, Settings, PageContext, HistoryEntry } from '../shared/types';
+import { MessageType, ExtensionMessage, Settings, PageContext, HistoryEntry, SavedModel } from '../shared/types';
 import {
   STORAGE_KEYS,
   DEFAULT_SETTINGS,
@@ -8,6 +8,7 @@ import {
   MAX_IMAGES_PER_MESSAGE,
 } from '../shared/constants';
 import { blobToCompressedDataUrl } from '../shared/image-utils';
+import { v4 as uuidv4 } from 'uuid';
 
 let sidePanelPort: chrome.runtime.Port | null = null;
 /** 右键触发后缓存的上下文，待 sidepanel 连接时下发 */
@@ -267,7 +268,11 @@ async function handleSidePanelMessage(message: ExtensionMessage, port: chrome.ru
     }
 
     case MessageType.SAVE_SETTINGS: {
-      const settings: Settings = { ...DEFAULT_SETTINGS, ...(message.payload || {}) };
+      // 兜底规范化：补齐 uid、迁移 model 到 uid 格式（防御旧版本 sidepanel 或异常数据）
+      const settings: Settings = normalizeModelIdentifiers({
+        ...DEFAULT_SETTINGS,
+        ...(message.payload || {}),
+      });
       const result = await saveSettings(settings);
       if (!result.ok) {
         // 保存失败（如存储配额超限）：明确回传错误，前端据此提示并回滚，避免"没反应"
@@ -333,6 +338,29 @@ async function handleSidePanelMessage(message: ExtensionMessage, port: chrome.ru
 // ---------------------------------------------------------------------------
 // 设置读写
 // ---------------------------------------------------------------------------
+/**
+ * 模型标识迁移（幂等）：
+ * - 旧数据模型没有 uid（或为纯字符串）→ 补 uuid；id 允许重复，靠 uid 区分实例
+ * - settings.model 从旧 id 格式迁移到 uid 格式（按 uid 优先、按 id 兜底）
+ */
+function normalizeModelIdentifiers(settings: Settings): Settings {
+  const savedModels: SavedModel[] = (settings.savedModels || []).map((m: any) => {
+    const sm: SavedModel = typeof m === 'string' ? { uid: uuidv4(), id: m } : { uid: uuidv4(), id: '', ...m };
+    if (!sm.uid) sm.uid = uuidv4();
+    if (!sm.id) sm.id = '';
+    return sm;
+  });
+  let model = settings.model;
+  if (model) {
+    const byUid = savedModels.find((m) => m.uid === model);
+    if (!byUid) {
+      const byId = savedModels.find((m) => m.id === model);
+      model = byId ? byId.uid : '';
+    }
+  }
+  return { ...settings, savedModels, model };
+}
+
 async function getSettings(): Promise<Settings> {
   return new Promise((resolve) => {
     chrome.storage.local.get([STORAGE_KEYS.SETTINGS], (result) => {
@@ -342,12 +370,12 @@ async function getSettings(): Promise<Settings> {
       };
       // 迁移：旧数据没有 savedModels，或激活模型不在 savedModels 中 → 自动补入
       if (!Array.isArray(settings.savedModels)) settings.savedModels = [];
-      // 迁移：旧的 string[] 结构 → SavedModel[]
+      // 迁移：旧的 string[] 结构 → SavedModel[]（uid 由 normalizeModelIdentifiers 补）
       settings.savedModels = (settings.savedModels as any[]).map((m) =>
         typeof m === 'string' ? { id: m } : m
       );
       if (settings.model && !settings.savedModels.some((m) => m.id === settings.model)) {
-        settings.savedModels = [...settings.savedModels, { id: settings.model }];
+        settings.savedModels = [...settings.savedModels, { id: settings.model, uid: uuidv4() }];
       }
       // 迁移：旧数据没有 hiddenFabSites → 补空数组
       if (!Array.isArray(settings.hiddenFabSites)) settings.hiddenFabSites = [];
@@ -364,7 +392,8 @@ async function getSettings(): Promise<Settings> {
         settings.pageContextMode = raw.includePageText ? 'full' : 'window';
       }
       delete (settings as any).includePageText;
-      resolve(settings);
+      // 最后统一补 uid 并把 model 迁移到 uid 格式
+      resolve(normalizeModelIdentifiers(settings));
     });
   });
 }
@@ -386,7 +415,10 @@ async function saveSettings(settings: Settings): Promise<{ ok: boolean; error?: 
 
 /** 解析当前激活模型实际使用的配置：模型级的 baseUrl/apiKey 优先，其次全局配置 */
 function resolveModelConfig(settings: Settings): { baseUrl: string; apiKey: string } {
-  const active = settings.savedModels.find((m) => m.id === settings.model);
+  // model 存的是 uid；找不到时回退按 id 匹配（兜底旧数据）
+  const active =
+    settings.savedModels.find((m) => m.uid === settings.model) ||
+    settings.savedModels.find((m) => m.id === settings.model);
   const baseUrl = active?.baseUrl || settings.baseUrl || '';
   const apiKey = active?.apiKey || settings.apiKey || '';
   return { baseUrl, apiKey };
@@ -449,7 +481,12 @@ async function handleSendMessage(
 ) {
   const settings = await getSettings();
   const { baseUrl, apiKey } = resolveModelConfig(settings);
-  if (!baseUrl || !apiKey || !settings.model) {
+  // settings.model 存的是 uid，必须解析出真实模型名再发往上游
+  const active =
+    settings.savedModels.find((m) => m.uid === settings.model) ||
+    settings.savedModels.find((m) => m.id === settings.model);
+  const modelId = active?.id || '';
+  if (!baseUrl || !apiKey || !modelId) {
     postToPort(port, {
       type: MessageType.RECEIVE_REPLY_ERROR,
       payload: { message: '请先在设置中配置 base_url / api_key / model' },
@@ -472,7 +509,7 @@ async function handleSendMessage(
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: settings.model,
+        model: modelId,
         messages,
         stream: true,
       }),
