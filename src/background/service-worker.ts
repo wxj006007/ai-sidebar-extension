@@ -294,14 +294,15 @@ async function handleSidePanelMessage(message: ExtensionMessage, port: chrome.ru
 
     case MessageType.FETCH_MODELS: {
       const { baseUrl, apiKey } = message.payload || {};
-      // 若未传配置则用全局默认值
-      if (!baseUrl || !apiKey) {
-        const settings = await getSettings();
-        const config = resolveModelConfig(settings);
-        baseUrl && (config.baseUrl = baseUrl);
-        apiKey && (config.apiKey = apiKey);
+      // 若未传配置则用全局默认值（已传字段优先），合并后再拉取
+      let url: string = baseUrl || '';
+      let key: string = apiKey || '';
+      if (!url || !key) {
+        const config = resolveModelConfig(await getSettings());
+        url = url || config.baseUrl;
+        key = key || config.apiKey;
       }
-      const result = await fetchModels(baseUrl || '', apiKey || '');
+      const result = await fetchModels(url, key);
       port.postMessage({ type: MessageType.MODELS_RESULT, payload: result });
       break;
     }
@@ -338,10 +339,14 @@ async function handleSidePanelMessage(message: ExtensionMessage, port: chrome.ru
 // ---------------------------------------------------------------------------
 // 设置读写
 // ---------------------------------------------------------------------------
+/** uuidv4 形状检测：识别"把 uid 误存成模型 id"的幽灵数据 */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * 模型标识迁移（幂等）：
  * - 旧数据模型没有 uid（或为纯字符串）→ 补 uuid；id 允许重复，靠 uid 区分实例
  * - settings.model 从旧 id 格式迁移到 uid 格式（按 uid 优先、按 id 兜底）
+ * - 清理幽灵模型：历史 bug 曾把激活模型的 uid 当成模型 id 追加进列表
  */
 function normalizeModelIdentifiers(settings: Settings): Settings {
   const savedModels: SavedModel[] = (settings.savedModels || []).map((m: any) => {
@@ -350,15 +355,21 @@ function normalizeModelIdentifiers(settings: Settings): Settings {
     if (!sm.id) sm.id = '';
     return sm;
   });
+  // 幽灵模型判定：id 形如 uuid 且恰好等于某条目的 uid（或当前激活值）。
+  // 真实模型 id 与内部 uuid 相同的概率为零，命中即为误存产物，直接剔除
+  const uidSet = new Set(savedModels.map((m) => m.uid));
+  const pruned = savedModels.filter(
+    (m) => !(UUID_RE.test(m.id) && (m.id === settings.model || uidSet.has(m.id)))
+  );
   let model = settings.model;
   if (model) {
-    const byUid = savedModels.find((m) => m.uid === model);
+    const byUid = pruned.find((m) => m.uid === model);
     if (!byUid) {
-      const byId = savedModels.find((m) => m.id === model);
+      const byId = pruned.find((m) => m.id === model);
       model = byId ? byId.uid : '';
     }
   }
-  return { ...settings, savedModels, model };
+  return { ...settings, savedModels: pruned, model };
 }
 
 async function getSettings(): Promise<Settings> {
@@ -368,14 +379,23 @@ async function getSettings(): Promise<Settings> {
         ...DEFAULT_SETTINGS,
         ...(result[STORAGE_KEYS.SETTINGS] || {}),
       };
-      // 迁移：旧数据没有 savedModels，或激活模型不在 savedModels 中 → 自动补入
+      // 迁移：旧数据没有 savedModels → 补空数组
       if (!Array.isArray(settings.savedModels)) settings.savedModels = [];
       // 迁移：旧的 string[] 结构 → SavedModel[]（uid 由 normalizeModelIdentifiers 补）
       settings.savedModels = (settings.savedModels as any[]).map((m) =>
         typeof m === 'string' ? { id: m } : m
       );
-      if (settings.model && !settings.savedModels.some((m) => m.id === settings.model)) {
-        settings.savedModels = [...settings.savedModels, { id: settings.model, uid: uuidv4() }];
+      // 迁移：旧版激活模型按 id 存储、不在 savedModels 中 → 自动补入。
+      // settings.model 现在存 uid：必须先按 uid 匹配再按 id 兜底，否则每次读取
+      // 都会误判"激活模型不在列表"而追加一个 id 为 uid 的幽灵模型（即列表里的 "9c51d7d..."）；
+      // model 为 uuid 形状且查无条目 = 悬空引用，不补入（normalize 会清空激活态）
+      if (
+        settings.model &&
+        !settings.savedModels.some((m) => m.uid === settings.model || m.id === settings.model)
+      ) {
+        if (!UUID_RE.test(settings.model)) {
+          settings.savedModels = [...settings.savedModels, { id: settings.model, uid: uuidv4() }];
+        }
       }
       // 迁移：旧数据没有 hiddenFabSites → 补空数组
       if (!Array.isArray(settings.hiddenFabSites)) settings.hiddenFabSites = [];
