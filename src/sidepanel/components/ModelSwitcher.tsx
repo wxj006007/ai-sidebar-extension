@@ -151,15 +151,10 @@ export default function ModelSwitcher({ onOpenSettings }: Props) {
                           className={`text-xs truncate ${
                             active ? 'text-primary-700 font-medium' : 'text-gray-700'
                           }`}
-                          title={m.id}
+                          title={m.alias ? `${m.alias}（${m.id}）` : m.id}
                         >
                           {label}
                         </p>
-                        {m.alias && (
-                          <p className="text-[10px] text-gray-400 truncate" title={m.id}>
-                            {m.id}
-                          </p>
-                        )}
                       </div>
                     </div>
                     <button
