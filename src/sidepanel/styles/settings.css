@@ -262,17 +262,36 @@
 }
 
 .settings-results {
-  max-height: clamp(130px, 29vh, 260px);
+  max-height: clamp(160px, 42vh, 360px);
   overflow-y: auto;
-  padding: 4px;
+  overscroll-behavior: contain;
+  padding: 4px 6px;
 }
+
+.catalog-group + .catalog-group { border-top: 1px solid var(--line); }
+.catalog-group-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 33px;
+  padding: 5px 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.catalog-group-heading strong { color: var(--ink); font-weight: 600; }
+.catalog-group-heading .catalog-count { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
+summary.catalog-group-heading { cursor: pointer; list-style: none; border-radius: 7px; }
+summary.catalog-group-heading::-webkit-details-marker { display: none; }
+summary.catalog-group-heading:hover { background: var(--hover); }
+summary.catalog-group-heading:focus-visible { outline-offset: -2px; }
+.catalog-group:not([open]) > summary svg { transform: rotate(-90deg); }
 
 .settings-results button {
   display: flex;
   align-items: center;
   width: 100%;
   gap: 4px;
-  padding: 10px 8px;
+  padding: 9px 8px 9px 30px;
   border-radius: 9px;
   color: var(--accent);
   font-size: 12px;
@@ -281,8 +300,10 @@
 .settings-results button:not(:disabled):hover { background: var(--hover); }
 .settings-results button:disabled { opacity: 1; color: var(--muted); }
 
-.settings-results span {
+.catalog-model-id {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   margin-right: 8px;
   color: var(--ink);
   text-align: left;
@@ -317,7 +338,6 @@
 .settings-model label > span { min-width: 0; }
 .settings-model label span span,
 .settings-model small,
-.settings-results span,
 .settings-site span {
   display: block;
   white-space: nowrap;
