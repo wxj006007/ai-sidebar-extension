@@ -6,8 +6,12 @@ import type { PanelPlatform } from './platform';
 // 仅由 Vite 开发入口加载。所有请求都留在当前标签页，刷新后可检查设置和历史。
 const prefix = 'sidebar-preview:' + (new URLSearchParams(location.search).get('demo') || 'chat');
 const settingsKey = prefix + ':settings';
-const models = ['GPT-4o', 'Claude Sonnet 4', 'Gemini 2.5 Pro', 'DeepSeek V3', 'Qwen3'];
-const savedModels = models.map(id => ({ id, uid: id }));
+const models = [
+  'deepseek-v3', 'claude-sonnet-4-6', 'qwen3.6-plus', 'gpt-5.9', 'gemini-3-flash',
+  'sub2api-gpt-5.10', 'gpt-image-2', 'deepseek-v4-flash-anthropic', 'text-embedding-3-small',
+  'gemini-3-pro-image-preview', 'qwen3-rerank', 'custom-chat',
+];
+const savedModels = models.slice(0, 5).map(id => ({ id, uid: id }));
 let settings = normalizeSettings(JSON.parse(sessionStorage.getItem(settingsKey) || 'null') ?? (
   prefix.endsWith(':setup') ? DEFAULT_SETTINGS : {
     baseUrl: 'https://preview.invalid/v1', apiKey: 'preview', model: models[0], savedModels,

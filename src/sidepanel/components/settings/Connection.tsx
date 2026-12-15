@@ -1,10 +1,11 @@
 import { useId, useRef, useState } from 'react';
 import {
-  Activity, Check, CircleCheck, Download, Eye, EyeOff, LockKeyhole, Plus, Search, X,
+  Activity, Check, ChevronDown, CircleCheck, Download, Eye, EyeOff, LockKeyhole, Plus, Search, X,
 } from 'lucide-react';
 import { isValidBaseUrl } from '../../../shared/settings';
 import type { SavedModel, Settings } from '../../../shared/types';
 import { useChat } from '../../context/ChatContext';
+import { groupModels } from '../../modelGroups';
 
 type Credentials = Pick<Settings, 'baseUrl' | 'apiKey'>;
 
@@ -28,8 +29,8 @@ function Catalog({ models, saved, onAdd, onClose }: {
   onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
-  const term = query.trim().toLowerCase();
-  const matching = models.filter(id => id.toLowerCase().includes(term));
+  const groups = groupModels(models.map(id => ({ id })), query);
+  const searching = Boolean(query.trim());
   const added = new Set(saved.filter(model => !model.baseUrl && !model.apiKey).map(model => model.id));
   return (
     <div className="settings-catalog">
@@ -39,7 +40,7 @@ function Catalog({ models, saved, onAdd, onClose }: {
           type="search"
           autoFocus
           aria-label="搜索模型"
-          placeholder={'搜索 ' + models.length + ' 个模型'}
+          placeholder={'搜索 ' + models.length + ' 个模型或厂商'}
           value={query}
           onChange={event => setQuery(event.target.value)}
         />
@@ -48,13 +49,29 @@ function Catalog({ models, saved, onAdd, onClose }: {
         </button>
       </div>
       <div className="settings-results">
-        {matching.map(id => (
-          <button key={id} disabled={added.has(id)} onClick={() => onAdd(id)}>
-            <span title={id}>{id}</span>
-            {added.has(id) ? <><Check size={15} />已添加</> : <><Plus size={15} />添加</>}
-          </button>
-        ))}
-        {!matching.length && <p>没有匹配的模型</p>}
+        {groups.map(group => {
+          const heading = <><strong>{group.label}</strong><span className="catalog-count">{group.models.length}</span></>;
+          const rows = group.models.map(({ id }) => (
+            <button key={id} disabled={added.has(id)} onClick={() => onAdd(id)}>
+              <span className="catalog-model-id" title={id}>{id}</span>
+              {added.has(id) ? <><Check size={15} />已添加</> : <><Plus size={15} />添加</>}
+            </button>
+          ));
+          return searching ? (
+            <div className="catalog-group" role="group" aria-label={group.label} key={group.label}>
+              <div className="catalog-group-heading">{heading}</div>
+              {rows}
+            </div>
+          ) : (
+            <details className="catalog-group" open={groups.length === 1} key={group.label}>
+              <summary className="catalog-group-heading">
+                <ChevronDown size={14} />{heading}
+              </summary>
+              {rows}
+            </details>
+          );
+        })}
+        {!groups.length && <p role="status">没有匹配的模型</p>}
       </div>
     </div>
   );

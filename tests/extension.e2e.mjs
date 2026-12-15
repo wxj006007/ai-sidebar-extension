@@ -37,7 +37,8 @@ async function startFixture() {
     }
     if (req.url.endsWith('/models')) {
       res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify({ data: [{ id: 'fake-model' }, { id: 'another-model' }] }));
+      const ids = ['fake-model', 'gpt-5.9', 'deepseek-v4-flash-anthropic', 'sub2api-gpt-5.10', 'gpt-image-2'];
+      res.end(JSON.stringify({ data: ids.map(id => ({ id })) }));
       return;
     }
     const packet = (delta) => 'data: ' + JSON.stringify({ choices: [{ delta }] });
@@ -100,9 +101,15 @@ test('Chromium 扩展原生流程', { timeout: 90000 }, async t => {
     await panel.locator('input[name="baseUrl"]').fill(fixture.http + '/v1');
     await panel.getByLabel('API Key', { exact: true }).fill('fixture-global');
     await button('测试连接').click();
-    await panel.getByText('连接成功，发现 2 个模型').waitFor();
+    await panel.getByText('连接成功，发现 5 个模型').waitFor();
     await button('获取模型').click();
-    await panel.getByRole('searchbox', { name: '搜索模型' }).fill('fake');
+    const search = panel.getByRole('searchbox', { name: '搜索模型' });
+    const openAi = panel.locator('details').filter({ has: panel.locator('summary').getByText('OpenAI', { exact: true }) });
+    await openAi.locator('summary').click();
+    assert.deepEqual(await openAi.getByRole('button').allTextContents(), ['sub2api-gpt-5.10添加', 'gpt-5.9添加']);
+    await search.fill('DeepSeek flash');
+    await panel.getByRole('group', { name: 'DeepSeek', exact: true }).getByRole('button', { name: 'deepseek-v4-flash-anthropic 添加' }).waitFor();
+    await search.fill('fake');
     await button('fake-model 添加').click();
     await button('保存设置').click();
     await button(/切换模型.*fake-model/).waitFor();

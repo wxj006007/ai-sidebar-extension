@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Box, Check, ChevronDown, CirclePlus, Search, Settings2 } from 'lucide-react';
 import { useChat } from '../context/ChatContext';
+import { groupSavedModels } from '../modelGroups';
 
 export function Popover({ label, button, children, className = '' }: {
   label: string; button: ReactNode; children: (close: () => void) => ReactNode; className?: string;
@@ -41,9 +42,7 @@ function ModelList({ close, manage }: { close: () => void; manage: () => void })
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const models = settings.savedModels.filter(m => [m.alias, m.id, m.baseUrl].some(
-    field => field?.toLowerCase().includes(query.trim().toLowerCase())
-  ));
+  const groups = groupSavedModels(settings.savedModels, query);
   async function activate(model: string) {
     if (model === settings.model) return close();
     setBusy(true);
@@ -57,18 +56,23 @@ function ModelList({ close, manage }: { close: () => void; manage: () => void })
       <Search size={16} /><input placeholder="搜索模型" aria-label="搜索模型" value={query} autoFocus onChange={e => setQuery(e.target.value)} />
     </label>}
     <div className="model-list">
-      {!models.length && <p>没有匹配的模型</p>}
-      {models.map(m => {
-        const active = m.uid === settings.model;
-        const label = m.alias || m.id;
-        const duplicates = settings.savedModels.filter(item => (item.alias || item.id) === label);
-        return <button key={m.uid} disabled={busy} aria-pressed={active} onClick={() => activate(m.uid)}
-          title={[m.id, m.baseUrl || settings.baseUrl].join(' · ')}>
-          <span>{label}</span>
-          {duplicates.length > 1 && <small>#{duplicates.indexOf(m) + 1}</small>}
-          {active && <Check size={16} />}
-        </button>;
-      })}
+      {!groups.length && <p>没有匹配的模型</p>}
+      {groups.map(group => (
+        <div key={group.label} role={group.label ? 'group' : undefined} aria-label={group.label || undefined}>
+          {group.label && <div className="model-group-heading">{group.label}</div>}
+          {group.models.map(m => {
+            const active = m.uid === settings.model;
+            const label = m.alias || m.id;
+            const duplicates = settings.savedModels.filter(item => (item.alias || item.id) === label);
+            return <button key={m.uid} disabled={busy} aria-pressed={active} onClick={() => activate(m.uid)}
+              title={[m.id, m.baseUrl || settings.baseUrl].join(' · ')}>
+              <span>{label}</span>
+              {duplicates.length > 1 && <small>#{duplicates.indexOf(m) + 1}</small>}
+              {active && <Check size={16} />}
+            </button>;
+          })}
+        </div>
+      ))}
     </div>
     {error && <p className="model-error" role="alert">{error}</p>}
     <button className="manage-models" onClick={manage}><Settings2 size={16} />管理模型</button>

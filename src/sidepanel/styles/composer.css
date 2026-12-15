@@ -86,6 +86,12 @@
 .model-filter { border-bottom: 1px solid var(--line); margin-bottom: 5px; }
 .model-filter input { flex: 1; min-width: 0; background: transparent; outline: none; }
 .model-list { min-height: 36px; max-height: 36vh; overflow: auto; }
+.model-group-heading {
+  padding: 8px 10px 3px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
 .model-list p, .model-error { padding: 9px; color: var(--muted); }
 .model-error { color: var(--danger); }
 .model-list button, .tool-list .tool { width: 100%; border-radius: 9px; padding: 9px 10px; font-size: 13px; }
