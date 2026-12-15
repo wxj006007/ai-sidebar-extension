@@ -6,13 +6,13 @@ import { IMAGE_MAX_DIMENSION, IMAGE_JPEG_QUALITY, MAX_IMAGE_FILE_SIZE } from './
  * sidepanel（DOM 环境）与 background（Service Worker）均可使用。
  */
 
-function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
+async function blobToDataUrl(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  for (let offset = 0; offset < bytes.length; offset += 32768) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 32768));
+  }
+  return 'data:' + blob.type + ';base64,' + btoa(binary);
 }
 
 /**

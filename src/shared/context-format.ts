@@ -1,4 +1,4 @@
-import { PageContext, PageContextMode } from './types';
+import type { PageContext, PageContextMode } from './types';
 
 /** 选中片段前后文窗口半径（字符，单侧） */
 export const CONTEXT_WINDOW_RADIUS = 2000;
@@ -39,7 +39,8 @@ export function extractContextWindow(
  * 纯函数：sidepanel 发送前调用，结果同时用于 API 与对话历史（上下文固化）。
  *
  * 结构约定（与 SYSTEM_PROMPT 对应）：
- * - 有选中片段：片段单独标注；按 mode 追加窗口上下文（window）或完整正文（full）
+ * - 有选中片段：片段单独标注；attachFullPage 或 mode=full 时追加完整正文，
+ *   否则按 mode 追加窗口上下文（window）或不追加（selection）
  * - 无选中但 attachFullPage（附加当前页/总结技能）：追加完整正文
  * - 无选中且无 attachFullPage（空白处右键）：仅标题 + URL
  */
@@ -59,7 +60,7 @@ export function buildUserContent(
   if (context.selection) {
     parts.push(`用户在页面中选中的片段:\n${context.selection}`);
     if (context.text) {
-      if (mode === 'full') {
+      if (context.attachFullPage || mode === 'full') {
         parts.push(`页面正文（仅供理解背景，选中片段出自其中）:\n${context.text}`);
       } else if (mode === 'window') {
         const win = extractContextWindow(context.text, context.selection);
