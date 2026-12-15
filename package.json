@@ -1,11 +1,11 @@
 {
   "name": "ai-sidebar-extension",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && node scripts/build-worker.mjs",
     "preview": "vite preview",
     "icons": "node public/icons/generate-icons.cjs",
     "test": "node --test tests/*.test.mjs",
@@ -28,6 +28,7 @@
     "@types/uuid": "^10.0.0",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
+    "esbuild": "^0.25.12",
     "playwright": "^1.66.0",
     "postcss": "^8.4.49",
     "sharp": "^0.34.5",

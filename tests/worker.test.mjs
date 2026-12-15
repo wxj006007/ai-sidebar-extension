@@ -25,8 +25,7 @@ globalThis.chrome = {
     set: async (patch) => Object.assign(storage, structuredClone(patch)),
   } },
   contextMenus: { onClicked: event() },
-  action: { onClicked: event() },
-  sidePanel: { open: async () => {} },
+  sidePanel: { open: async () => {}, setPanelBehavior: async () => {} },
   tabs: {
     query: async ({ windowId }) => [{ id: windowId, title: 'tab' }],
     sendMessage: async (id) => ({ ok: true, context: { text: 'page ' + id } }),

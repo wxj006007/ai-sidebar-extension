@@ -74,6 +74,10 @@ function saveSettings(
 
 // 右键菜单与选中工具条共用同一条路径。open 必须在用户手势内、采集网页之前调用。
 chrome.runtime.onInstalled.addListener(() => {
+  // 由浏览器处理工具栏点击，侧栏打开过程无需等待 worker 唤醒。
+  void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch((error) => {
+    console.warn('[AI Sidebar] 无法注册工具栏打开侧栏行为', error);
+  });
   chrome.contextMenus.create({
     id: CONTEXT_MENU_ID,
     title: '问 AI',
@@ -106,7 +110,6 @@ async function runPageAction(
   if (!panel || !post(panel, action)) pendingActions.set(tab.windowId, action);
 }
 
-chrome.action.onClicked.addListener((tab) => openPanel(tab.windowId));
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (!tab) return;
   if (info.menuItemId === CONTEXT_MENU_ID) {

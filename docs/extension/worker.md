@@ -2,6 +2,8 @@
 
 从 `src/background/service-worker.ts` 的 `handleMessage` 追踪侧栏请求。消息名和数据类型在 `src/shared/types.ts`，端口名为 `sidepanel`。
 
+后台用 esbuild 打包为 `dist/background/service-worker.js`，以经典脚本直接注册。扩展安装或重载时通过 `setPanelBehavior({ openPanelOnActionClick: true })` 注册工具栏行为。网页悬浮按钮、划词工具栏和右键菜单在用户手势内调用 `sidePanel.open`。
+
 ## 端口协议
 
 侧栏在每次连接后先发 `GET_SETTINGS`。后台先回 `SETTINGS_UPDATED`，再投递这个窗口待处理的选区、翻译或总结。后续请求把 `requestId` 放在消息顶层，调用方按端口、消息类型和同一 ID 匹配回执。

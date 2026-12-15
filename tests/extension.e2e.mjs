@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { Script } from 'node:vm';
 import { chromium } from 'playwright';
 
 const fakePageTitle = '侧栏网页夹具';
@@ -60,6 +61,12 @@ async function runUntil(fn) {
 }
 
 test('Chromium 扩展原生流程', { timeout: 90000 }, async t => {
+  const dist = resolve('dist');
+  const { background } = JSON.parse(await readFile(join(dist, 'manifest.json'), 'utf8'));
+  const workerSource = await readFile(join(dist, background.service_worker), 'utf8');
+  assert.equal(background.type, undefined, '后台应由浏览器按经典脚本加载');
+  assert.doesNotThrow(() => new Script(workerSource), '后台入口应能独立加载');
+
   const fixture = await startFixture();
   const directory = await mkdtemp(join(tmpdir(), 'ai-sidebar-chromium-'));
   let browser;
@@ -69,11 +76,10 @@ test('Chromium 扩展原生流程', { timeout: 90000 }, async t => {
     await new Promise(resolve => fixture.server.close(resolve));
     await rm(directory, { recursive: true, force: true });
   });
-  const dist = resolve('dist');
   browser = await chromium.launchPersistentContext(directory, {
     channel: 'chromium',
     headless: process.env.SIDEBAR_HEADFUL !== '1',
-    args: ['--disable-extensions-except=' + dist, '--load-extension=' + dist],
+    args: ['--disable-extensions-except=' + dist, '--load-extension=' + dist, '--enable-unsafe-extension-debugging'],
     viewport: { width: 950, height: 750 },
   });
   browser.setDefaultTimeout(7000);
@@ -184,5 +190,17 @@ test('Chromium 扩展原生流程', { timeout: 90000 }, async t => {
       await chrome.storage.local.set({ [key]: { ...values[key], showSelectionToolbar: false } });
     });
     await toolbar.waitFor({ state: 'detached' });
+  });
+
+  await t.test('工具栏图标由 Chromium 打开真实侧栏', async () => {
+    const behavior = await worker.evaluate(() => chrome.sidePanel.getPanelBehavior());
+    assert.equal(behavior.openPanelOnActionClick, true);
+    const windowId = await worker.evaluate(async () => (await chrome.windows.getCurrent()).id);
+    await worker.evaluate(windowId => chrome.sidePanel.close({ windowId }), windowId);
+    await runUntil(() => worker.evaluate(async () => !(await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] })).length));
+    const browserSession = await browser.browser().newBrowserCDPSession();
+    const { targetId } = await browserSession.send('Target.createTarget', { url: fixture.http, forTab: true });
+    await browserSession.send('Extensions.triggerAction', { id: new URL(worker.url()).host, targetId });
+    await runUntil(() => worker.evaluate(async () => (await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] })).length > 0));
   });
 });
