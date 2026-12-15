@@ -1,4 +1,4 @@
-import { Settings } from './types';
+import type { Settings } from './types';
 
 export const STORAGE_KEYS = {
   CONVERSATIONS: 'ai_sidebar_conversations',
@@ -15,6 +15,9 @@ export const DEFAULT_SETTINGS: Settings = {
   pageContextMode: 'window',
   savedModels: [],
   hiddenFabSites: [],
+  theme: 'system',
+  showFab: true,
+  showSelectionToolbar: true,
 };
 
 export const CONTEXT_MENU_ID = 'ask-ai';

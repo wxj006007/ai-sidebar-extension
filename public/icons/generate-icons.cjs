@@ -2,7 +2,7 @@ const sharp = require('sharp');
 const fs = require('fs');
 const path = require('path');
 
-const sizes = [16, 48, 128];
+const sizes = [16, 32, 48, 128];
 const svgPath = path.join(__dirname, 'icon.svg');
 const svgBuffer = fs.readFileSync(svgPath);
 
@@ -17,4 +17,7 @@ async function generateIcons() {
   }
 }
 
-generateIcons().catch(console.error);
+generateIcons().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

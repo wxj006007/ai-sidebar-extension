@@ -1,180 +1,127 @@
-import React, { useRef, useEffect, useState } from 'react';
-import { ChatProvider, useChat } from './context/ChatContext';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowDown, ArrowRight, History, Settings, SquarePen, X } from 'lucide-react';
+import { useChat } from './context/ChatContext';
 import ChatMessageBubble from './components/ChatMessage';
 import ChatInput from './components/ChatInput';
 import ConversationList from './components/ConversationList';
 import SettingsPanel from './components/SettingsPanel';
-import { ConnectionStatus } from '../shared/types';
+import QuickTools from './components/QuickTools';
 
-const statusDot: Record<ConnectionStatus, { color: string; label: string }> = {
-  unconfigured: { color: 'bg-gray-300', label: '未配置' },
-  ready: { color: 'bg-blue-500', label: '已就绪' },
-  connected: { color: 'bg-green-500', label: '已连接' },
-  error: { color: 'bg-red-500', label: '连接错误' },
-};
-
-function EmptyState({ onOpenSettings }: { onOpenSettings: () => void }) {
-  const { isConfigured, summarizeCurrentPage } = useChat();
+function Welcome({ openSettings }: { openSettings: () => void }) {
+  const { isConfigured } = useChat();
   return (
-    <div className="flex-1 flex flex-col items-center justify-center text-center px-6">
-      <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-primary-500 to-violet-500 flex items-center justify-center mb-3 shadow-sm">
-        <svg className="w-6 h-6 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
-        </svg>
-      </div>
-      <h3 className="text-sm font-semibold text-gray-800 mb-1">有什么可以帮你？</h3>
-      <p className="text-xs text-gray-400 max-w-[240px] leading-relaxed">
-        {isConfigured
-          ? '输入消息开始对话，或选中网页文字后右键"问 AI"'
-          : '配置 API 后即可开始对话'}
-      </p>
-      {isConfigured ? (
-        <button
-          onClick={summarizeCurrentPage}
-          className="mt-3 px-3 py-1.5 text-xs font-medium text-primary-600 bg-primary-50 hover:bg-primary-100 rounded-lg transition-colors flex items-center gap-1.5"
-        >
-          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-          </svg>
-          总结当前页
-        </button>
-      ) : (
-        <button
-          onClick={onOpenSettings}
-          className="mt-3 px-3 py-1.5 text-xs font-medium text-primary-600 bg-primary-50 hover:bg-primary-100 rounded-lg transition-colors"
-        >
-          去配置 API
-        </button>
-      )}
-    </div>
-  );
-}
-
-function ChatArea({ onOpenSettings }: { onOpenSettings: () => void }) {
-  const { currentConversation, state } = useChat();
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const messageCount = currentConversation?.messages.length ?? 0;
-
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [currentConversation?.messages]);
-
-  return (
-    <div className="flex-1 overflow-y-auto flex flex-col">
-      {state.connectionStatus === 'error' && (
-        <button
-          onClick={onOpenSettings}
-          className="mx-4 mt-3 px-3 py-2 rounded-lg bg-red-50 border border-red-100 text-xs text-red-600 text-left hover:bg-red-100 transition-colors"
-        >
-          连接出错，点击检查 API 配置
-        </button>
-      )}
-      {messageCount === 0 ? (
-        <EmptyState onOpenSettings={onOpenSettings} />
-      ) : (
-        <div className="px-4 py-4">
-          {currentConversation?.messages.map((message) => (
-            <ChatMessageBubble key={message.id} message={message} />
-          ))}
-          <div ref={messagesEndRef} />
+    <div className="welcome">
+      <div className="welcome-content">
+        <div className="mascot" aria-hidden="true">
+          <span className="orbit" />
+          <i className="spark violet" /><i className="spark blue" /><i className="spark gold" />
+          <img src="/icons/icon.svg" alt="" />
         </div>
-      )}
-    </div>
-  );
-}
-
-function Header({
-  view,
-  onToggleSettings,
-  onNewChat,
-  onSwitchedConversation,
-}: {
-  view: 'chat' | 'settings';
-  onToggleSettings: () => void;
-  onNewChat: () => void;
-  onSwitchedConversation: () => void;
-}) {
-  const { state } = useChat();
-  const currentTitle =
-    state.conversations.find((c) => c.id === state.currentConversationId)?.title || '新对话';
-  const dot = statusDot[state.connectionStatus];
-
-  return (
-    <div className="flex items-center justify-between pl-2 pr-2 py-2 bg-white border-b border-gray-200 gap-1">
-      <ConversationList onSwitched={onSwitchedConversation} />
-      <div className="flex items-center gap-1.5 min-w-0 flex-1 justify-center">
-        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dot.color}`} title={dot.label} />
-        <h1 className="text-[13px] font-medium text-gray-700 truncate" title={currentTitle}>
-          {view === 'settings' ? '设置' : currentTitle}
-        </h1>
-      </div>
-      <div className="flex items-center gap-0.5 shrink-0">
-        <button
-          onClick={onNewChat}
-          className="p-1.5 text-gray-500 hover:text-primary-600 hover:bg-primary-50 rounded-lg transition-colors"
-          title="新建对话"
-        >
-          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-          </svg>
-        </button>
-        <button
-          onClick={onToggleSettings}
-          className={`p-1.5 rounded-lg transition-colors ${
-            view === 'settings'
-              ? 'text-primary-600 bg-primary-50'
-              : 'text-gray-500 hover:text-primary-600 hover:bg-primary-50'
-          }`}
-          title={view === 'settings' ? '返回对话' : '设置'}
-        >
-          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
-            />
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-          </svg>
-        </button>
+        <h2>今天想聊点什么？</h2>
+        {isConfigured
+          ? <p>从一个问题开始，或试试这些快捷工具</p>
+          : <button className="connect-link" onClick={openSettings}>连接你的 AI 模型，开始对话<ArrowRight size={15} /></button>}
+        <QuickTools />
       </div>
     </div>
   );
 }
 
-function SidebarShell() {
-  const [view, setView] = useState<'chat' | 'settings'>('chat');
-  const { createNewConversation } = useChat();
+function Thread({ openSettings }: { openSettings: () => void }) {
+  const { state, currentConversation, resend, isConfigured } = useChat();
+  const { messages } = currentConversation;
+  const reply = state.generatingConversationId === currentConversation.id ? state.reply : null;
+  const container = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const [away, setAway] = useState(false);
+  const last = messages[messages.length - 1];
+  const question = last?.role === 'user' ? last : messages[messages.length - 2];
 
-  const handleNewChat = () => {
-    createNewConversation();
-    setView('chat'); // 无论当前在哪个页面，新建对话后都直接进入对话页
-  };
+  function toEnd() {
+    const el = container.current;
+    if (el) el.scrollTop = el.scrollHeight;
+    follow.current = true;
+    setAway(false);
+  }
+  useLayoutEffect(() => {
+    if (follow.current || (last?.role === 'user' && reply && !reply.content && !reply.reasoning)) toEnd();
+  }, [messages, reply]);
 
+  if (!messages.length) return <Welcome openSettings={openSettings} />;
   return (
-    <div className="h-full flex flex-col bg-gray-50">
-      <Header
-        view={view}
-        onToggleSettings={() => setView((v) => (v === 'settings' ? 'chat' : 'settings'))}
-        onNewChat={handleNewChat}
-        onSwitchedConversation={() => setView('chat')}
-      />
-      {view === 'settings' ? (
-        <SettingsPanel onClose={() => setView('chat')} />
-      ) : (
-        <>
-          <ChatArea onOpenSettings={() => setView('settings')} />
-          <ChatInput onOpenSettings={() => setView('settings')} />
-        </>
-      )}
+    <div className="thread-frame">
+      <div className="thread" ref={container} onScroll={event => {
+        const el = event.currentTarget;
+        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+        setAway(!follow.current);
+      }}>
+        <div className="timeline">
+          {messages.map(message => (
+            <ChatMessageBubble key={message.id} message={message} openSettings={openSettings}
+              retry={!state.reply && message === last && question?.role === 'user'
+                ? () => isConfigured ? resend(question.id) : openSettings() : undefined} />
+          ))}
+          {reply && <ChatMessageBubble key={reply.id} message={reply} openSettings={openSettings} />}
+        </div>
+      </div>
+      {away && <button className="icon-button to-end" title="回到最新消息" onClick={toEnd}><ArrowDown size={17} /></button>}
     </div>
   );
 }
+
+type View = 'chat' | 'history' | 'settings';
 
 export default function App() {
+  const [view, setView] = useState<View>('chat');
+  const { state, currentConversation, createNewConversation, notify, historyError } = useChat();
+  const openSettings = () => setView('settings');
+  const close = () => setView('chat');
+  const title = currentConversation.messages.length ? currentConversation.title : 'AI Sidebar';
+
+  useLayoutEffect(() => {
+    const theme = state.settings.theme;
+    const scheme = matchMedia('(prefers-color-scheme: dark)');
+    const update = () => {
+      document.documentElement.dataset.theme = theme === 'system' ? (scheme.matches ? 'dark' : 'light') : theme;
+    };
+    update();
+    if (theme !== 'system') return;
+    scheme.addEventListener('change', update);
+    return () => scheme.removeEventListener('change', update);
+  }, [state.settings.theme]);
+
+  useEffect(() => {
+    function shortcuts(event: KeyboardEvent) {
+      if (view === 'settings' || document.querySelector('dialog[open]')) return;
+      if (event.key === 'Escape' && view === 'history') close();
+      if (!event.shiftKey || !(event.metaKey || event.ctrlKey) || event.code !== 'KeyO') return;
+      event.preventDefault();
+      createNewConversation();
+      close();
+    }
+    window.addEventListener('keydown', shortcuts);
+    return () => window.removeEventListener('keydown', shortcuts);
+  }, [view, createNewConversation]);
+
   return (
-    <ChatProvider>
-      <SidebarShell />
-    </ChatProvider>
+    <main className="panel">
+      {view === 'settings' && <SettingsPanel onClose={close} />}
+      {view === 'history' && <ConversationList onClose={close} />}
+      {view === 'chat' && <>
+        <header className="topbar">
+          <img width="29" height="29" src="/icons/icon.svg" alt="" />
+          <h1 className={title === 'AI Sidebar' ? 'brand' : undefined} title={title}>{title}</h1>
+          <button className="icon-button" title="新建对话 (⌘/Ctrl + Shift + O)" aria-label="新建对话" onClick={createNewConversation}><SquarePen /></button>
+          <button className="icon-button" title="历史记录" onClick={() => setView('history')}><History /></button>
+          <button className="icon-button" title="设置" onClick={openSettings}><Settings /></button>
+        </header>
+        <Thread key={currentConversation.id} openSettings={openSettings} />
+        <ChatInput key={'input-' + currentConversation.id} onOpenSettings={openSettings} />
+      </>}
+      {historyError && <p className="history-error" role="alert">历史记录保存失败，请检查扩展存储空间</p>}
+      {state.notice && <div className="notice" role="status">{state.notice}
+        <button className="icon-button" aria-label="关闭提示" onClick={() => notify('')}><X size={15} /></button>
+      </div>}
+    </main>
   );
 }

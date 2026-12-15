@@ -1,0 +1,188 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { test } from 'node:test';
+import { chromium } from 'playwright';
+
+const fakePageTitle = '侧栏网页夹具';
+const fakePageText = '屋顶花园吸收雨水，为传粉昆虫提供栖息地。';
+
+async function startFixture() {
+  const requests = [];
+  const image = await readFile('public/icons/icon128.png');
+  const server = createServer(async (req, res) => {
+    if (req.url === '/') {
+      res.setHeader('Content-Type', 'text/html;charset=utf-8');
+      res.end('<title>' + fakePageTitle + '</title><main><p>' + fakePageText + '</p><img src="/image.png" width="128" height="128"></main>');
+      return;
+    }
+    if (req.url === '/image.png') {
+      res.setHeader('Content-Type', 'image/png');
+      res.end(image);
+      return;
+    }
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const payload = body ? JSON.parse(body) : undefined;
+    const auth = req.headers.authorization;
+    requests.push({ path: req.url, auth, payload });
+    const expectedKey = req.url.startsWith('/override') ? 'fixture-model' : 'fixture-global';
+    if (auth !== 'Bearer ' + expectedKey) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: '测试密钥不匹配' } }));
+      return;
+    }
+    if (req.url.endsWith('/models')) {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ data: [{ id: 'fake-model' }, { id: 'another-model' }] }));
+      return;
+    }
+    const packet = (delta) => 'data: ' + JSON.stringify({ choices: [{ delta }] });
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.write(packet({ reasoning_content: '试验中的思考' }) + '\n\n');
+    if (JSON.stringify(payload).includes('请停止这次回复')) return;
+    // 无末尾换行，模拟实际网关的一种返回格式。
+    res.end(packet({ content: '收到测试请求。' }));
+  });
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  return { http: 'http://127.0.0.1:' + server.address().port, requests, server };
+}
+
+async function runUntil(fn) {
+  const start = Date.now();
+  while (Date.now() - start < 6000) {
+    if (await fn()) return;
+    await new Promise(resolve => setTimeout(resolve, 80));
+  }
+  assert.fail('等待扩展状态变化超时');
+}
+
+test('Chromium 扩展原生流程', { timeout: 90000 }, async t => {
+  const fixture = await startFixture();
+  const directory = await mkdtemp(join(tmpdir(), 'ai-sidebar-chromium-'));
+  let browser;
+  t.after(async () => {
+    await browser?.close();
+    fixture.server.closeAllConnections();
+    await new Promise(resolve => fixture.server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  });
+  const dist = resolve('dist');
+  browser = await chromium.launchPersistentContext(directory, {
+    channel: 'chromium',
+    headless: process.env.SIDEBAR_HEADFUL !== '1',
+    args: ['--disable-extensions-except=' + dist, '--load-extension=' + dist],
+    viewport: { width: 950, height: 750 },
+  });
+  browser.setDefaultTimeout(7000);
+  const worker = browser.serviceWorkers()[0] ?? await browser.waitForEvent('serviceworker');
+  const extensionOrigin = 'chrome-extension://' + new URL(worker.url()).host;
+  const panelURL = extensionOrigin + '/src/sidepanel/index.html';
+  let panel = await browser.newPage();
+  await panel.goto(panelURL);
+  await panel.setViewportSize({ width: 420, height: 800 });
+  const button = name => panel.getByRole('button', { name, exact: typeof name === 'string' });
+  const storage = key => worker.evaluate(key => chrome.storage.local.get(key).then(values => values[key]), key);
+  const settings = () => storage('ai_sidebar_settings');
+  const textbox = () => panel.getByRole('textbox', { name: '消息', exact: true });
+  const send = async prompt => { await textbox().fill(prompt); await button('发送').click(); };
+
+  await t.test('首次添加模型和默认 API Key 一起落盘，关页后仍可用', async () => {
+    await button('连接你的 AI 模型，开始对话').click();
+    await panel.locator('input[name="baseUrl"]').fill(fixture.http + '/v1');
+    await panel.getByLabel('API Key', { exact: true }).fill('fixture-global');
+    await button('测试连接').click();
+    await panel.getByText('连接成功，发现 2 个模型').waitFor();
+    await button('获取模型').click();
+    await panel.getByRole('searchbox', { name: '搜索模型' }).fill('fake');
+    await button('fake-model 添加').click();
+    await button('保存设置').click();
+    await button(/切换模型.*fake-model/).waitFor();
+    assert.equal((await settings()).apiKey, 'fixture-global');
+    if (process.env.SIDEBAR_SCREENSHOTS) {
+      await button('关闭提示').click();
+      await panel.screenshot({ path: join(process.env.SIDEBAR_SCREENSHOTS, 'sidebar-home.png') });
+    }
+    await panel.close();
+    panel = await browser.newPage();
+    await panel.goto(panelURL);
+    await button(/切换模型.*fake-model/).waitFor();
+    await send('检查保存后的请求');
+    await panel.getByText('收到测试请求。', { exact: true }).waitFor();
+    await button('重新生成').waitFor();
+    assert.equal(fixture.requests.at(-1).auth, 'Bearer fixture-global');
+    assert.equal(fixture.requests.at(-1).payload.model, 'fake-model');
+  });
+
+  await t.test('模型的独立地址和 Key 可单独使用，回复可停止', async () => {
+    await button('设置').click();
+    await panel.locator('input[name="baseUrl"]').fill('');
+    await panel.getByLabel('API Key', { exact: true }).fill('');
+    await button('编辑模型 fake-model').click();
+    await panel.getByText('为此模型单独设置 API').click();
+    await panel.locator('input[name="modelUrl"]').fill(fixture.http + '/override/v1');
+    await panel.locator('.settings-editor').getByLabel('API Key', { exact: true }).fill('fixture-model');
+    await button('保存设置').click();
+    await textbox().waitFor();
+    await send('请停止这次回复');
+    await panel.getByText('试验中的思考', { exact: true }).last().waitFor();
+    await button('停止生成').click();
+    await button('停止生成').waitFor({ state: 'detached' });
+    await panel.getByText('已停止生成', { exact: true }).waitFor();
+    assert.equal((await settings()).apiKey, '');
+    assert.equal(fixture.requests.at(-1).auth, 'Bearer fixture-model');
+  });
+
+  await t.test('网页上下文、划词工具栏与悬浮按钮唤起真实侧栏', async () => {
+    await panel.close();
+    const article = await browser.newPage();
+    await article.goto(fixture.http);
+    const fab = article.locator('#__ai_sidebar_fab_host__');
+    const toolbar = article.locator('#__ai_sidebar_bubble_host__');
+    await fab.waitFor();
+    await article.locator('main').evaluate(main => {
+      const range = new Range();
+      range.selectNodeContents(main);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    });
+    await toolbar.waitFor();
+    const extensionPage = await browser.newPage();
+    await extensionPage.goto(panelURL);
+    await article.bringToFront();
+    const attachment = await extensionPage.evaluate(() => new Promise(resolve => {
+      const port = chrome.runtime.connect({ name: 'sidepanel' });
+      port.onMessage.addListener(message => {
+        if (message.requestId === 'e2e-page') {
+          port.disconnect();
+          resolve(message.payload);
+        }
+      });
+      port.postMessage({ type: 'GET_TAB_CONTEXT', requestId: 'e2e-page' });
+    }));
+    assert.equal(attachment?.text, fakePageText);
+    assert.match(attachment?.images?.[0] ?? '', /^data:image\/jpeg;base64,/);
+    await extensionPage.close();
+    await fab.waitFor();
+    const box = await fab.boundingBox();
+    await article.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await runUntil(() => worker.evaluate(async () => (await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] })).length > 0));
+    await fab.waitFor({ state: 'detached' });
+    const context = await worker.evaluate(async () => {
+      const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      const result = await chrome.tabs.sendMessage(tab.id, { type: 'GET_PAGE_CONTEXT' });
+      return result?.context;
+    });
+    assert.equal(context?.title, fakePageTitle);
+    assert.equal(context?.text, fakePageText);
+    await worker.evaluate(async () => {
+      const key = 'ai_sidebar_settings';
+      const values = await chrome.storage.local.get(key);
+      await chrome.storage.local.set({ [key]: { ...values[key], showSelectionToolbar: false } });
+    });
+    await toolbar.waitFor({ state: 'detached' });
+  });
+});
