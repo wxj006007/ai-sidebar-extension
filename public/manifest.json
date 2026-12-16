@@ -1,16 +1,20 @@
 {
   "manifest_version": 3,
   "name": "AI Sidebar",
-  "version": "1.0.0",
-  "description": "在侧边栏中与 AI 对话",
+  "version": "1.0.1",
+  "description": "在侧栏与 AI 对话，阅读网页、翻译选区、润色文字，支持自选模型和兼容 OpenAI 的服务。",
+  "minimum_chrome_version": "116",
   "permissions": ["sidePanel", "activeTab", "storage", "tabs", "contextMenus", "clipboardWrite"],
   "host_permissions": ["<all_urls>"],
   "side_panel": {
     "default_path": "src/sidepanel/index.html"
   },
+  "options_ui": {
+    "page": "src/options/index.html",
+    "open_in_tab": true
+  },
   "background": {
-    "service_worker": "background/service-worker.js",
-    "type": "module"
+    "service_worker": "background/service-worker.js"
   },
   "content_scripts": [
     {
@@ -20,10 +24,15 @@
     }
   ],
   "action": {
-    "default_title": "打开 AI Sidebar"
+    "default_title": "打开 AI Sidebar",
+    "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png" }
   },
+  "web_accessible_resources": [
+    { "resources": ["icons/icon48.png"], "matches": ["<all_urls>"] }
+  ],
   "icons": {
     "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   }

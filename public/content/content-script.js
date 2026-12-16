@@ -1,4 +1,4 @@
-// Content Script：网页上下文采集 + 圆形悬浮按钮（FAB）+ 选中浮窗工具条
+// Content Script：网页上下文采集 + 贴边悬浮按钮（FAB）+ 选中浮窗工具条
 // 作为自包含 IIFE 脚本部署（MV3 content_scripts 不支持 ES module）。
 // 注意：PAGE_TEXT_MAX_LENGTH / MAX_SELECTION_IMAGES 需与 src/shared/constants.ts 保持一致；
 //       SETTINGS_KEY 需与 src/shared/constants.ts 的 STORAGE_KEYS.SETTINGS 保持一致；
@@ -16,19 +16,18 @@
   var FAB_TOP_RATIO_KEY = 'fab_top_ratio';
   var SETTINGS_KEY = 'ai_sidebar_settings';
 
-  // FAB 规格（截图规格：右下角圆形图标）
-  var FAB_SIZE = 40;          // 圆形直径
-  var FAB_RIGHT = 16;         // 距右边缘距离
-  var FAB_EDGE_GAP = 12;      // 距视口上/下边缘最小距离
+  // 悬浮按钮的中心位置按视口高度存储。
+  var FAB_SIZE = 32;          // 贴边按钮宽高
+  var FAB_EDGE_GAP = 20;      // 为关闭按钮及焦点轮廓预留空间
   var DRAG_THRESHOLD = 5;     // 超过该位移视为拖拽而非点击
-  var DEFAULT_TOP_RATIO = 0.75; // 默认圆心位于视口高度 75% 处（偏下）
+  var DEFAULT_TOP_RATIO = 0.75; // 默认中心位于视口高度 75% 处（偏下）
 
   // ---------------------------------------------------------------------------
   // 1) 网页上下文采集
   // ---------------------------------------------------------------------------
   /**
    * 归一化空白：连续空格/制表/不换行空格 → 单空格；多个空行 → 两个换行。
-   * 正文与选中文字同规则处���，保证 selection 能在正文中被定位（窗口切片用）。
+   * 正文与选中文字同规则处理，保证 selection 能在正文中被定位（窗口切片用）。
    */
   function normalizeText(s) {
     return s.replace(/[ \t\u00a0]+/g, ' ').replace(/\n\s*\n+/g, '\n\n').trim();
@@ -141,571 +140,360 @@
   });
 
   // ---------------------------------------------------------------------------
-  // 2) 圆形悬浮按钮（仅顶层 frame 注入）
-  // ---------------------------------------------------------------------------
+  // 2) 网页入口。两个控件都放在独立的 Shadow DOM 中，避免继承网页的样式。
   if (window.top !== window.self) return;
 
-  var host = null;
-  var fab = null;
-  var hidden = false;              // side panel 打开时隐藏
-  var siteBlocked = false;         // 当前站点被用户通过小叉叉隐藏
-  var topRatio = DEFAULT_TOP_RATIO; // 圆心纵向位置（相对视口高度比例）
-  var suppressClick = false;       // 拖拽结束后抑制一次 click
-
-  function clampCenterY(centerY) {
-    var h = window.innerHeight;
-    return Math.min(
-      Math.max(centerY, FAB_EDGE_GAP + FAB_SIZE / 2),
-      h - FAB_EDGE_GAP - FAB_SIZE / 2
-    );
+  function createHost(id) {
+    const host = document.createElement('div');
+    host.id = id;
+    host.style.cssText = 'all: initial; position: fixed; z-index: 2147483647; direction: ltr;';
+    return host;
   }
 
-  function applyPosition() {
-    if (!host) return;
-    var centerY = clampCenterY(topRatio * window.innerHeight);
-    host.style.top = (centerY - FAB_SIZE / 2) + 'px';
-  }
-
-  function savePosition() {
-    try {
-      var data = {};
-      data[FAB_TOP_RATIO_KEY] = topRatio;
-      chrome.storage.local.set(data);
-    } catch (e) {
-      // storage 不可用时忽略
+  const buttonStyle = `
+    button {
+      box-sizing: border-box;
+      margin: 0;
+      border: 0;
+      padding: 0;
+      display: inline-flex;
+      justify-content: center;
+      align-items: center;
+      cursor: pointer;
+      user-select: none;
+      background: #fff;
+      color: #333449;
     }
-  }
-
-  /** 当前站点是否在悬浮窗隐藏列表中 */
-  function isCurrentSiteBlocked(cb) {
-    try {
-      chrome.storage.local.get([SETTINGS_KEY], function (result) {
-        var settings = result && result[SETTINGS_KEY];
-        var list = (settings && settings.hiddenFabSites) || [];
-        cb(list.indexOf(location.hostname) !== -1);
-      });
-    } catch (e) {
-      cb(false);
+    button:focus-visible { outline: 2px solid #635bdf; outline-offset: 2px; }
+    svg, img { display: block; pointer-events: none; }
+    svg {
+      width: 16px;
+      height: 16px;
+      flex: none;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
     }
-  }
+  `;
 
-  function destroyFAB() {
-    if (host && host.parentNode) {
-      host.parentNode.removeChild(host);
-    }
-    host = null;
-    fab = null;
-  }
-
-  /** 点击小叉叉：当前站点不再显示悬浮窗 */
-  function hideOnThisSite() {
-    siteBlocked = true;
-    if (host && fab) {
-      fab.classList.add('closing');
-      var target = host;
-      setTimeout(function () {
-        if (host === target) destroyFAB();
-      }, 180);
-    }
-    try {
-      chrome.runtime.sendMessage({
-        type: 'HIDE_FAB_ON_SITE',
-        payload: { hostname: location.hostname },
-      });
-    } catch (e) {
-      // 扩展被重载等场景下 sendMessage 可能失败，静默
-    }
-  }
-
-  function createFAB() {
-    // 站点被隐藏时不创建
-    isCurrentSiteBlocked(function (blocked) {
-      siteBlocked = blocked;
-      if (blocked) {
-        destroyFAB();
-        return;
+  const fabHost = createHost('__ai_sidebar_fab_host__');
+  fabHost.style.right = '0';
+  const fabRoot = fabHost.attachShadow({ mode: 'closed' });
+  fabRoot.innerHTML = `
+    <style>
+      ${buttonStyle}
+      .wrap { position: relative; }
+      .fab {
+        display: flex;
+        padding: 4px;
+        width: ${FAB_SIZE}px;
+        height: ${FAB_SIZE}px;
+        border: 1px solid #e6e5f1;
+        border-right: 0;
+        border-radius: 16px 0 0 16px;
+        box-shadow: -2px 2px 10px #211a561c;
+        touch-action: none;
+        transition: box-shadow .15s, background .15s;
       }
-      doCreateFAB();
-    });
+      .fab img { width: 100%; height: 100%; object-fit: contain; }
+      .fab:hover, .fab.dragging {
+        background: #f6f5ff;
+        box-shadow: -2px 2px 12px #352a8d33;
+      }
+      .fab.dragging { cursor: grabbing; }
+      .close {
+        position: absolute;
+        top: -15px;
+        right: 5px;
+        width: 18px;
+        height: 18px;
+        color: #69697c;
+        border: 1px solid #e6e5f1;
+        border-radius: 50%;
+        box-shadow: 0 1px 5px #211a5624;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity .12s;
+      }
+      .close svg { width: 11px; height: 11px; stroke-width: 2.2; }
+      .close:hover { color: #635bdf; }
+      .wrap:hover .close, .wrap:focus-within .close { opacity: 1; pointer-events: auto; }
+      @media (hover: none) { .close { opacity: 1; pointer-events: auto; } }
+      .wrap .fab.dragging + .close { opacity: 0; pointer-events: none; }
+    </style>
+    <div class="wrap">
+      <button class="fab" type="button" title="AI Sidebar" aria-label="AI Sidebar">
+        <img alt="" draggable="false" src="${chrome.runtime.getURL('icons/icon48.png')}">
+      </button>
+      <button class="close" type="button" title="本次隐藏悬浮按钮，刷新后恢复" aria-label="本次隐藏悬浮按钮，刷新后恢复">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+  `;
+
+  const fab = fabRoot.querySelector('.fab');
+  let allowFab = false;
+  let dismissed = false;
+  let panelOpen = false;
+  let topRatio = DEFAULT_TOP_RATIO;
+  let drag = null;
+  let dragged = false;
+
+  function positionFab(top = topRatio * window.innerHeight - FAB_SIZE / 2) {
+    const bottomLimit = window.innerHeight - FAB_SIZE - FAB_EDGE_GAP;
+    fabHost.style.top = Math.max(FAB_EDGE_GAP, Math.min(top, bottomLimit)) + 'px';
   }
 
-  function doCreateFAB() {
-    // 清理旧实例
-    destroyFAB();
-
-    if (!document.body) return;
-
-    host = document.createElement('div');
-    host.id = '__ai_sidebar_fab_host__';
-    host.style.cssText =
-      'all: initial; position: fixed; z-index: 2147483647;' +
-      'right: ' + FAB_RIGHT + 'px; top: 0;' +
-      'visibility: hidden;' + // 位置就绪前隐藏，避免闪烁
-      'transition: opacity 0.2s;';
-
-    var shadow = host.attachShadow({ mode: 'closed' });
-    shadow.innerHTML =
-      '<style>' +
-      '.fab-wrap { position: relative; }' +
-      '.fab {' +
-      '  width: ' + FAB_SIZE + 'px; height: ' + FAB_SIZE + 'px;' +
-      '  border-radius: 50%;' +
-      '  background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);' +
-      '  box-shadow: 0 2px 10px rgba(99,102,241,0.35), 0 1px 3px rgba(0,0,0,0.12);' +
-      '  cursor: pointer;' +
-      '  display: flex; align-items: center; justify-content: center;' +
-      '  transition: transform 0.18s ease, box-shadow 0.18s ease, opacity 0.18s ease;' +
-      '  user-select: none; -webkit-user-select: none;' +
-      '  touch-action: none;' + // 允许 pointer 拖拽而非滚动页面
-      '}' +
-      '.fab:hover {' +
-      '  transform: scale(1.08);' +
-      '  box-shadow: 0 4px 16px rgba(99,102,241,0.45), 0 2px 6px rgba(0,0,0,0.15);' +
-      '}' +
-      '.fab.dragging {' +
-      '  cursor: grabbing;' +
-      '  transform: scale(1.05);' +
-      '  box-shadow: 0 6px 20px rgba(99,102,241,0.5), 0 3px 8px rgba(0,0,0,0.18);' +
-      '  transition: none;' + // 拖拽跟手，不要过渡
-      '}' +
-      '.fab.closing {' +
-      '  transform: scale(0);' +
-      '  opacity: 0;' +
-      '}' +
-      '.fab svg { width: 20px; height: 20px; color: #fff; flex-shrink: 0; pointer-events: none; }' +
-      // 左下角小叉叉：悬停时出现
-      '.fab-close {' +
-      '  position: absolute; left: -6px; bottom: -4px;' +
-      '  width: 16px; height: 16px; border-radius: 50%;' +
-      '  background: #fff; border: 1px solid #e5e7eb;' +
-      '  box-shadow: 0 1px 4px rgba(0,0,0,0.18);' +
-      '  display: flex; align-items: center; justify-content: center;' +
-      '  cursor: pointer; padding: 0;' +
-      '  opacity: 0; transform: scale(0.6);' +
-      '  transition: opacity 0.15s ease, transform 0.15s ease;' +
-      '}' +
-      '.fab-wrap:hover .fab-close { opacity: 1; transform: scale(1); }' +
-      '.fab-close:hover { background: #fef2f2; border-color: #fecaca; }' +
-      '.fab-close svg { width: 9px; height: 9px; color: #6b7280; pointer-events: none; }' +
-      '.fab-close:hover svg { color: #ef4444; }' +
-      '</style>' +
-      '<div class="fab-wrap">' +
-      '<div class="fab" title="打开 AI 侧边栏（可上下拖拽）">' +
-      '<svg fill="none" viewBox="0 0 24 24" stroke="currentColor">' +
-      '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" ' +
-      'd="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />' +
-      '</svg>' +
-      '</div>' +
-      '<button class="fab-close" title="不在此页面显示">' +
-      '<svg fill="none" viewBox="0 0 24 24" stroke="currentColor">' +
-      '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M6 18L18 6M6 6l12 12" />' +
-      '</svg>' +
-      '</button>' +
-      '</div>';
-
-    document.body.appendChild(host);
-    fab = shadow.querySelector('.fab');
-    var closeBtn = shadow.querySelector('.fab-close');
-
-    // ---- 垂直拖拽 + 点击区分手势 ----
-    var startY = null;
-    var startTop = 0;
-    var dragging = false;
-
-    fab.addEventListener('pointerdown', function (e) {
-      if (e.button !== 0) return;
-      e.preventDefault();
-      startY = e.clientY;
-      startTop = host.getBoundingClientRect().top;
-      dragging = false;
-      try {
-        fab.setPointerCapture(e.pointerId);
-      } catch (err) {
-        // 某些环境下 capture 失败，退化为仅点击
-      }
-    });
-
-    fab.addEventListener('pointermove', function (e) {
-      if (startY === null) return;
-      var dy = e.clientY - startY;
-      if (!dragging && Math.abs(dy) > DRAG_THRESHOLD) {
-        dragging = true;
-        fab.classList.add('dragging');
-      }
-      if (dragging) {
-        var h = window.innerHeight;
-        var newTop = Math.min(
-          Math.max(startTop + dy, FAB_EDGE_GAP),
-          h - FAB_EDGE_GAP - FAB_SIZE
-        );
-        host.style.top = newTop + 'px';
-      }
-    });
-
-    function endDrag(e) {
-      if (startY === null) return;
-      if (dragging) {
-        var rect = host.getBoundingClientRect();
-        topRatio = (rect.top + FAB_SIZE / 2) / window.innerHeight;
-        savePosition();
-        suppressClick = true; // 阻止紧随其后的 click 触发打开
-      }
-      dragging = false;
-      startY = null;
-      fab.classList.remove('dragging');
-    }
-
-    fab.addEventListener('pointerup', endDrag);
-    fab.addEventListener('pointercancel', function () {
-      dragging = false;
-      startY = null;
-      fab.classList.remove('dragging');
-    });
-
-    fab.addEventListener('click', function (e) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (suppressClick) {
-        suppressClick = false;
-        return;
-      }
-      try {
-        chrome.runtime.sendMessage({ type: 'OPEN_SIDEPANEL' });
-      } catch (err) {
-        // 扩展被重载等场景下 sendMessage 可能失败，静默
-      }
-    });
-
-    // 小叉叉：阻止冒泡与拖拽，点击后本站隐藏
-    closeBtn.addEventListener('pointerdown', function (e) {
-      e.stopPropagation();
-    });
-    closeBtn.addEventListener('click', function (e) {
-      e.preventDefault();
-      e.stopPropagation();
-      hideOnThisSite();
-    });
-
-    // 读取记忆位置后定位并显示；同时检查 side panel 是否已打开
-    try {
-      chrome.storage.local.get([FAB_TOP_RATIO_KEY, SIDE_PANEL_OPEN_KEY], function (result) {
-        if (result && typeof result[FAB_TOP_RATIO_KEY] === 'number') {
-          topRatio = result[FAB_TOP_RATIO_KEY];
-        }
-        applyPosition();
-        if (host) host.style.visibility = 'visible';
-        if (result && result[SIDE_PANEL_OPEN_KEY] === true) {
-          hideFAB();
-        }
-      });
-    } catch (e) {
-      applyPosition();
-      if (host) host.style.visibility = 'visible';
-    }
-  }
-
-  function hideFAB() {
-    hidden = true;
-    if (host) host.style.opacity = '0';
-    setTimeout(function () {
-      if (hidden && host) host.style.display = 'none';
-    }, 200);
-  }
-
-  function showFAB() {
-    hidden = false;
-    if (host) {
-      host.style.display = '';
-      host.style.opacity = '1';
-    }
-  }
-
-  // 监听存储变化：side panel 开合、FAB 位置同步、站点隐藏列表增删
-  chrome.storage.onChanged.addListener(function (changes, area) {
-    if (area !== 'local') return;
-    if (changes[SIDE_PANEL_OPEN_KEY]) {
-      if (changes[SIDE_PANEL_OPEN_KEY].newValue === true) {
-        hideFAB();
-      } else {
-        showFAB();
-      }
-    }
-    // 其他页面拖拽保存位置后，本页同步（保持各页面位置一致）
-    if (changes[FAB_TOP_RATIO_KEY] && typeof changes[FAB_TOP_RATIO_KEY].newValue === 'number') {
-      topRatio = changes[FAB_TOP_RATIO_KEY].newValue;
-      applyPosition();
-    }
-    // 设置面板恢复/新增隐藏站点时实时响应
-    if (changes[SETTINGS_KEY]) {
-      var newSettings = changes[SETTINGS_KEY].newValue || {};
-      var list = newSettings.hiddenFabSites || [];
-      var blocked = list.indexOf(location.hostname) !== -1;
-      if (blocked && !siteBlocked) {
-        siteBlocked = true;
-        destroyFAB();
-      } else if (!blocked && siteBlocked) {
-        siteBlocked = false;
-        createFAB();
-      }
-    }
+  // SPA 可能整体替换 body。仅在需要显示按钮时观察挂载点。
+  const observer = new MutationObserver(() => {
+    if (!fabHost.isConnected) syncFab();
   });
 
-  // 视口尺寸变化时按比例重新定位
-  window.addEventListener('resize', applyPosition);
-
-  // ---------------------------------------------------------------------------
-  // 3) 选中浮窗工具条（Selection Bubble）
-  //    选中文字后自动出现在选区上方：问 AI（直开侧边栏）/ 强行复制。
-  //    与 FAB 同为 closed shadow DOM 隔离；按钮数据驱动，新增动作只需加一项。
-  // ---------------------------------------------------------------------------
-  var BUBBLE_GAP = 8;            // 与选区/视口边缘间距
-  var BUBBLE_DEBOUNCE = 150;     // selectionchange 防抖（ms）
-  var bubbleHost = null;
-  var bubbleBox = null;          // shadow 内 .bubble 引用（closed shadow 外部不可查）
-  var bubbleText = '';           // 显示时捕获的选中文本（点击动作时 selection 可能已塌陷）
-  var bubbleMouseDown = false;   // 拖选过程中不显示，避免工具条跟随闪烁
-  var bubbleTimer = null;
-
-  var BUBBLE_BUTTONS = [
-    {
-      id: 'ask',
-      label: '问 AI',
-      primary: true,
-      icon:
-        '<svg fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width:13px;height:13px">' +
-        '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" ' +
-        'd="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" /></svg>',
-    },
-    {
-      id: 'translate',
-      label: '翻译',
-      icon:
-        '<svg fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width:13px;height:13px">' +
-        '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" ' +
-        'd="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6" /></svg>',
-    },
-    {
-      id: 'copy',
-      label: '复制',
-      icon:
-        '<svg fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width:13px;height:13px">' +
-        '<rect x="9" y="9" width="12" height="12" rx="2" stroke-width="2" />' +
-        '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" ' +
-        'd="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" /></svg>',
-    },
-  ];
-
-  var BUBBLE_CSS =
-    '.bubble{display:flex;align-items:center;gap:2px;background:#1f2937;border-radius:10px;' +
-    'padding:4px;box-shadow:0 4px 14px rgba(0,0,0,0.28);' +
-    'font-family:system-ui,-apple-system,"Segoe UI",sans-serif}' +
-    '.bub-btn{display:flex;align-items:center;gap:4px;padding:4px 8px;border:0;border-radius:6px;' +
-    'background:transparent;color:#e5e7eb;font-size:12px;line-height:1.4;cursor:pointer;white-space:nowrap}' +
-    '.bub-btn:hover{background:rgba(255,255,255,0.12);color:#fff}' +
-    '.bub-btn.primary{color:#c4b5fd}' +
-    '.bub-btn.primary:hover{background:rgba(139,92,246,0.3);color:#ede9fe}' +
-    '.bub-btn.copied{color:#34d399}' +
-    '.bub-btn svg{flex-shrink:0}' +
-    '.bub-divider{width:1px;height:14px;background:rgba(255,255,255,0.16)}';
-
-  function ensureBubble() {
-    if (bubbleHost && bubbleHost.parentNode) return bubbleHost;
-    if (!document.body) return null;
-    bubbleHost = document.createElement('div');
-    bubbleHost.id = '__ai_sidebar_bubble_host__';
-    bubbleHost.style.cssText =
-      'all: initial; position: fixed; z-index: 2147483647; left: 0; top: 0;' +
-      'display: none; visibility: hidden;';
-    var shadow = bubbleHost.attachShadow({ mode: 'closed' });
-    var html = '<style>' + BUBBLE_CSS + '</style><div class="bubble">';
-    for (var i = 0; i < BUBBLE_BUTTONS.length; i++) {
-      if (i > 0) html += '<span class="bub-divider"></span>';
-      var b = BUBBLE_BUTTONS[i];
-      html +=
-        '<button class="bub-btn' + (b.primary ? ' primary' : '') + '" data-action="' + b.id + '">' +
-        b.icon + '<span>' + b.label + '</span></button>';
-    }
-    html += '</div>';
-    shadow.innerHTML = html;
-    bubbleBox = shadow.querySelector('.bubble');
-    // 工具条内按下不塌陷 selection（文本已捕获，但保留页面高亮更符合预期）
-    bubbleBox.addEventListener('mousedown', function (e) {
-      e.preventDefault();
-    });
-    bubbleBox.addEventListener('click', function (e) {
-      var btn = e.target && e.target.closest ? e.target.closest('.bub-btn') : null;
-      if (btn) handleBubbleAction(btn.getAttribute('data-action'), btn);
-    });
-    document.body.appendChild(bubbleHost);
-    return bubbleHost;
-  }
-
-  function showBubble() {
-    var host = ensureBubble();
-    if (!host || !bubbleBox) return;
-    var sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0) return;
-    var rect = sel.getRangeAt(0).getBoundingClientRect();
-    // 选区不可见（如隐藏节点）时 rect 全 0，不显示
-    if (!rect || (rect.width === 0 && rect.height === 0)) return;
-    host.style.display = 'block';
-    var bw = bubbleBox.offsetWidth;
-    var bh = bubbleBox.offsetHeight;
-    var top = rect.top - bh - BUBBLE_GAP;
-    if (top < BUBBLE_GAP) top = rect.bottom + BUBBLE_GAP; // 上方空间不足放下方
-    var left = rect.left + rect.width / 2 - bw / 2;
-    left = Math.min(Math.max(left, BUBBLE_GAP), window.innerWidth - bw - BUBBLE_GAP);
-    host.style.top = top + 'px';
-    host.style.left = left + 'px';
-    host.style.visibility = 'visible';
-  }
-
-  function hideBubble() {
-    if (bubbleHost) bubbleHost.style.display = 'none';
-    bubbleText = '';
-  }
-
-  function updateBubble() {
-    var sel = window.getSelection();
-    var text = sel && !sel.isCollapsed ? normalizeText(sel.toString()) : '';
-    if (!text) {
-      hideBubble();
+  function syncFab() {
+    observer.disconnect();
+    if (!allowFab || dismissed || panelOpen) {
+      fabHost.remove();
       return;
     }
-    bubbleText = text;
-    showBubble();
-  }
-
-  function scheduleBubbleUpdate(delay) {
-    clearTimeout(bubbleTimer);
-    bubbleTimer = setTimeout(updateBubble, delay);
-  }
-
-  /**
-   * 强行复制：直接写剪贴板，绕过页面 oncopy/onselectstart 拦截。
-   * 优先 Clipboard API；不可用时退化隐藏 textarea + execCommand。
-   */
-  function forceCopyText(text, cb) {
-    function fallback() {
-      try {
-        var ta = document.createElement('textarea');
-        ta.value = text;
-        ta.setAttribute('readonly', '');
-        ta.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;';
-        (document.body || document.documentElement).appendChild(ta);
-        ta.select();
-        var ok = document.execCommand('copy');
-        if (ta.parentNode) ta.parentNode.removeChild(ta);
-        cb(ok);
-      } catch (e) {
-        cb(false);
-      }
-    }
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(function () { cb(true); }, fallback);
-      } else {
-        fallback();
-      }
-    } catch (e) {
-      fallback();
-    }
-  }
-
-  function handleBubbleAction(action, btnEl) {
-    var text = bubbleText;
-    if (!text) {
-      hideBubble();
-      return;
-    }
-    if (action === 'ask') {
-      hideBubble();
-      try {
-        chrome.runtime.sendMessage({ type: 'ASK_SELECTION', payload: { selection: text } });
-      } catch (e) {
-        // 扩展被重载等场景下 sendMessage 可能失败，静默
-      }
-      return;
-    }
-    if (action === 'translate') {
-      hideBubble();
-      try {
-        chrome.runtime.sendMessage({ type: 'TRANSLATE_SELECTION', payload: { selection: text } });
-      } catch (e) {
-        // 扩展被重载等场景下 sendMessage 可能失败，静默
-      }
-      return;
-    }
-    if (action === 'copy') {
-      forceCopyText(text, function (ok) {
-        if (ok && btnEl) {
-          var original = btnEl.innerHTML;
-          btnEl.classList.add('copied');
-          btnEl.innerHTML =
-            '<svg fill="none" viewBox="0 0 24 24" stroke="currentColor" style="width:13px;height:13px">' +
-            '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7" /></svg>' +
-            '<span>已复制</span>';
-          setTimeout(function () {
-            btnEl.classList.remove('copied');
-            btnEl.innerHTML = original;
-            hideBubble();
-          }, 1200);
-        } else {
-          hideBubble();
-        }
-      });
-    }
-  }
-
-  // 拖选中不显示（避免工具条跟随闪烁）；松开后立即评估
-  document.addEventListener('mousedown', function (e) {
-    bubbleMouseDown = true;
-    // 点击工具条内部（closed shadow：target 重定向为 host）不隐藏；点页面他处立即隐藏
-    if (bubbleHost && e.target !== bubbleHost) hideBubble();
-  }, true);
-  document.addEventListener('mouseup', function () {
-    bubbleMouseDown = false;
-    scheduleBubbleUpdate(60);
-  });
-  document.addEventListener('selectionchange', function () {
-    if (!bubbleMouseDown) scheduleBubbleUpdate(BUBBLE_DEBOUNCE);
-  });
-  // 滚动/缩放后选区位置失效，直接隐藏（fixed 定位不跟随选区）
-  window.addEventListener('scroll', function () {
-    if (bubbleHost && bubbleHost.style.display !== 'none') hideBubble();
-  }, true);
-  window.addEventListener('resize', hideBubble);
-  document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape') hideBubble();
-  });
-
-  // ---------------------------------------------------------------------------
-  // 4) 初始注入 + DOM 变化恢复
-  // ---------------------------------------------------------------------------
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', createFAB);
-  } else {
-    createFAB();
-  }
-
-  // SPA 路由变化或框架重写 body 时把 FAB 挂回
-  function setupObserver() {
-    if (!document.body) {
-      setTimeout(setupObserver, 100);
-      return;
-    }
-    // 观察 documentElement（body被整体替换时也能感知）
-    var observer = new MutationObserver(function () {
-      if (siteBlocked) return; // 本站已隐藏，不重建
-      if (!host || !document.body || !document.body.contains(host)) {
-        createFAB();
-        if (hidden) hideFAB(); // 恢复隐藏状态
-      }
-    });
     observer.observe(document.documentElement, { childList: true });
-    if (document.body) {
-      observer.observe(document.body, { childList: true });
+    if (!document.body) return;
+    positionFab();
+    if (!fabHost.isConnected) document.body.append(fabHost);
+    observer.observe(document.body, { childList: true });
+  }
+
+  fab.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    fab.setPointerCapture(event.pointerId);
+    drag = { startY: event.clientY, top: fabHost.getBoundingClientRect().top };
+    dragged = false;
+  });
+  fab.addEventListener('pointermove', event => {
+    if (!drag || !fab.hasPointerCapture(event.pointerId)) return;
+    const delta = event.clientY - drag.startY;
+    if (!dragged && Math.abs(delta) <= DRAG_THRESHOLD) return;
+    dragged = true;
+    fab.classList.add('dragging');
+    positionFab(drag.top + delta);
+  });
+  fab.addEventListener('pointerup', () => {
+    drag = null;
+    if (!dragged) return;
+    fab.classList.remove('dragging');
+    topRatio = (fabHost.getBoundingClientRect().top + FAB_SIZE / 2) / window.innerHeight;
+    chrome.storage.local.set({ [FAB_TOP_RATIO_KEY]: topRatio });
+  });
+  fab.addEventListener('pointercancel', () => {
+    drag = null;
+    fab.classList.remove('dragging');
+    positionFab();
+  });
+  fab.addEventListener('click', event => {
+    event.stopPropagation();
+    // 拖拽后的 click 仍会触发，键盘激活的 detail 为 0。
+    if (dragged && event.detail) return;
+    chrome.runtime.sendMessage({ type: 'OPEN_SIDEPANEL' });
+  });
+  fabRoot.querySelector('.close').addEventListener('click', event => {
+    event.stopPropagation();
+    dismissed = true;
+    syncFab();
+  });
+
+  // 3) 划词工具栏。保留用户触发操作时的选区，供后台读取正文和选区内的图片。
+  const toolbarHost = createHost('__ai_sidebar_bubble_host__');
+  const toolbar = toolbarHost.attachShadow({ mode: 'closed' });
+  toolbar.innerHTML = `
+    <style>
+      ${buttonStyle}
+      .actions {
+        display: flex;
+        align-items: center;
+        padding: 4px;
+        gap: 3px;
+        background: #fff;
+        border: 1px solid #e5e4ef;
+        box-shadow: 0 5px 20px #211a5624, 0 1px 4px #211a5612;
+        border-radius: 14px;
+      }
+      button {
+        gap: 5px;
+        height: 32px;
+        padding: 0 10px;
+        font: 500 13px/1 system-ui, -apple-system, 'Segoe UI', sans-serif;
+        white-space: nowrap;
+        border-radius: 10px;
+      }
+      button:hover { color: #5148c7; background: #f2f1ff; }
+      button:focus-visible { outline-offset: 0; }
+      .ask { color: white; background: #635bdf; }
+      .ask:hover { color: white; background: #554cca; }
+      .divider { width: 1px; height: 14px; background: #e6e5ef; }
+      .copied { color: #07815e; }
+      .copied svg:first-child, .copy:not(.copied) svg:last-of-type { display: none; }
+      @media (max-width: 260px) { button { padding: 0 7px; } }
+    </style>
+    <div class="actions" role="group" aria-label="划词工具栏">
+      <button class="ask" type="button" data-action="ASK_SELECTION">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-9l-6 4zM8 10a5 5 0 0 0 8 0"/></svg>
+        问 AI
+      </button>
+      <button type="button" data-action="TRANSLATE_SELECTION">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8l6 6M4 14l6-6 2-3M2 5h12M7 2h1M22 22l-5-10-5 10M14 18h6"/></svg>
+        翻译
+      </button>
+      <span class="divider"></span>
+      <button class="copy" type="button" data-action="copy">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>
+        <span aria-live="polite">复制</span>
+      </button>
+    </div>
+  `;
+
+  const copyButton = toolbar.querySelector('.copy');
+  const copyLabel = copyButton.querySelector('span');
+  const gap = 8;
+  let allowToolbar = false;
+  let selection = null;
+  let selecting = false;
+  let toolbarTimer;
+
+  function hideToolbar() {
+    clearTimeout(toolbarTimer);
+    if (!selection) return;
+    selection = null;
+    toolbarHost.remove();
+    copyButton.classList.remove('copied');
+    copyLabel.textContent = '复制';
+  }
+
+  function isEditing(node) {
+    const element = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+    return element?.isContentEditable || element?.closest('input, textarea, select, [role="textbox"]');
+  }
+
+  function updateToolbar() {
+    hideToolbar();
+    const range = window.getSelection();
+    if (!range?.rangeCount || range.isCollapsed || !document.body) return;
+    if (isEditing(document.activeElement) || isEditing(range.anchorNode) || isEditing(range.focusNode)) return;
+    const text = normalizeText(range.toString());
+    if (!text) return;
+    const rect = range.getRangeAt(0).getBoundingClientRect();
+    if (!rect.height || rect.bottom < 0 || rect.top > window.innerHeight) return;
+
+    selection = { text };
+    document.body.append(toolbarHost);
+    const { width, height } = toolbarHost.getBoundingClientRect();
+    const left = rect.left + (rect.width - width) / 2;
+    const above = rect.top - height - gap;
+    const top = above >= gap ? above : rect.bottom + gap;
+    toolbarHost.style.left = Math.max(gap, Math.min(left, window.innerWidth - width - gap)) + 'px';
+    toolbarHost.style.top = Math.max(gap, Math.min(top, window.innerHeight - height - gap)) + 'px';
+  }
+
+  function scheduleToolbar() {
+    if (!allowToolbar || selecting || document.activeElement === toolbarHost) return;
+    clearTimeout(toolbarTimer);
+    toolbarTimer = setTimeout(updateToolbar, 100);
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // 普通 HTTP 页面可能没有 Clipboard API。
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.readOnly = true;
+      area.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0';
+      document.body.append(area);
+      area.select();
+      try {
+        return document.execCommand('copy');
+      } finally {
+        area.remove();
+      }
     }
   }
-  setupObserver();
+
+  toolbar.addEventListener('mousedown', event => event.preventDefault());
+  toolbar.addEventListener('click', async event => {
+    event.stopPropagation();
+    const action = event.target.closest('button')?.dataset.action;
+    if (!selection || !action) return;
+    const current = selection;
+    if (action !== 'copy') {
+      hideToolbar();
+      chrome.runtime.sendMessage({ type: action, payload: { selection: current.text } });
+      return;
+    }
+    const copied = await copyText(current.text);
+    if (current !== selection) return;
+    copyButton.classList.toggle('copied', copied);
+    copyLabel.textContent = copied ? '已复制' : '复制失败';
+    clearTimeout(toolbarTimer);
+    toolbarTimer = setTimeout(hideToolbar, 1050);
+  });
+
+  toolbar.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    event.stopPropagation();
+    const buttons = Array.from(toolbar.querySelectorAll('button'));
+    const offset = event.key === 'ArrowLeft' ? -1 : 1;
+    const next = (buttons.indexOf(toolbar.activeElement) + offset + buttons.length) % buttons.length;
+    buttons[next].focus();
+  });
+
+  // 闭合 Shadow DOM 会将事件目标重定向到 host。工具栏上的按下和松开都不触发新划词。
+  document.addEventListener('pointerdown', event => {
+    if (!allowToolbar || event.target === toolbarHost) return;
+    hideToolbar();
+    selecting = event.button === 0 && event.target !== fabHost && !isEditing(event.target);
+  }, true);
+  document.addEventListener('pointerup', () => {
+    if (!selecting) return;
+    selecting = false;
+    scheduleToolbar();
+  }, true);
+  document.addEventListener('pointercancel', () => { selecting = false; }, true);
+  document.addEventListener('selectionchange', scheduleToolbar);
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') hideToolbar();
+  });
+  window.addEventListener('scroll', hideToolbar, true);
+  window.addEventListener('resize', () => {
+    positionFab();
+    hideToolbar();
+  });
+
+  // 4) 首次读取和后续更新共用一套显示规则。旧设置默认开启两个入口。
+  function applySettings(settings) {
+    allowFab = settings?.showFab !== false && !settings?.hiddenFabSites?.includes(location.hostname);
+    allowToolbar = settings?.showSelectionToolbar !== false;
+    if (!allowToolbar) {
+      selecting = false;
+      hideToolbar();
+    }
+  }
+
+  chrome.storage.local.get([SETTINGS_KEY, FAB_TOP_RATIO_KEY, SIDE_PANEL_OPEN_KEY], values => {
+    applySettings(values[SETTINGS_KEY]);
+    topRatio = values[FAB_TOP_RATIO_KEY] ?? DEFAULT_TOP_RATIO;
+    panelOpen = values[SIDE_PANEL_OPEN_KEY] === true;
+    syncFab();
+  });
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local') return;
+    if (changes[SETTINGS_KEY]) applySettings(changes[SETTINGS_KEY].newValue);
+    if (changes[FAB_TOP_RATIO_KEY]) topRatio = changes[FAB_TOP_RATIO_KEY].newValue ?? DEFAULT_TOP_RATIO;
+    if (changes[SIDE_PANEL_OPEN_KEY]) panelOpen = changes[SIDE_PANEL_OPEN_KEY].newValue === true;
+    if (changes[SETTINGS_KEY] || changes[FAB_TOP_RATIO_KEY] || changes[SIDE_PANEL_OPEN_KEY]) syncFab();
+  });
 })();

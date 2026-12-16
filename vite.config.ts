@@ -8,22 +8,12 @@ export default defineConfig({
     rollupOptions: {
       input: {
         sidepanel: resolve(__dirname, 'src/sidepanel/index.html'),
-        'service-worker': resolve(__dirname, 'src/background/service-worker.ts'),
-      },
-      output: {
-        entryFileNames: (chunkInfo) => {
-          if (chunkInfo.name === 'service-worker') return 'background/service-worker.js';
-          return 'assets/[name]-[hash].js';
-        },
-        // Move sidepanel/index.html to root level
-        assetFileNames: (assetInfo) => {
-          if (assetInfo.name === 'index.html') return 'sidepanel/index.html';
-          return 'assets/[name]-[hash].[ext]';
-        },
+        options: resolve(__dirname, 'src/options/index.html'),
       },
     },
     outDir: 'dist',
-    emptyDirOnBuild: true,
+    // 已加载的扩展和打开的侧栏可能仍在访问上一版产物。
+    emptyOutDir: false,
   },
   publicDir: 'public',
 });

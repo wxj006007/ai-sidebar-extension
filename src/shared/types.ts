@@ -7,6 +7,11 @@ export interface ChatMessage {
   reasoning?: string;        // 模型思考过程（reasoning_content 或  标签提取）
   timestamp: number;
   isStreaming?: boolean;
+  stopped?: boolean;
+  error?: string;
+  modelLabel?: string;
+  sources?: Pick<PageContext, 'title' | 'url' | 'selection' | 'attachFullPage'>[];
+  source?: { title: string; url: string };
 }
 
 export interface Conversation {
@@ -15,6 +20,7 @@ export interface Conversation {
   messages: ChatMessage[];
   createdAt: number;
   updatedAt: number;
+  pinned?: boolean;
 }
 
 export type ConnectionStatus =
@@ -55,12 +61,15 @@ export interface SavedModel {
 
 /** API 配置 */
 export interface Settings {
+  theme: 'system' | 'light' | 'dark';
+  showFab: boolean;
+  showSelectionToolbar: boolean;
   baseUrl: string;            // 全局默认 base_url
   apiKey: string;             // 全局默认 apiKey
   model: string;              // 当前激活模型的 uid（应为 savedModels 之一，或空）
   pageContextMode: PageContextMode; // 右键问 AI 时附带的页面上下文范围
   savedModels: SavedModel[];  // 用户收藏的模型列表（持久化、可编辑、可删）
-  hiddenFabSites: string[];   // 用户通过悬浮窗小叉叉隐藏的站点 hostname 列表
+  hiddenFabSites: string[];   // 使用偏好中永久隐藏悬浮按钮的 hostname 列表
 }
 
 /** 历史消息（发给后端拼 OpenAI messages 用） */
@@ -73,6 +82,7 @@ export interface HistoryEntry {
 // Message types for Chrome extension messaging
 export interface ExtensionMessage {
   type: MessageType;
+  requestId?: string;
   payload?: any;
 }
 
@@ -82,7 +92,7 @@ export enum MessageType {
   STOP_GENERATION = 'STOP_GENERATION',
   CHECK_STATUS = 'CHECK_STATUS',
   GET_SETTINGS = 'GET_SETTINGS',
-  SAVE_SETTINGS = 'SAVE_SETTINGS',        // payload: Settings
+  SAVE_SETTINGS = 'SAVE_SETTINGS',        // payload: Partial<Settings>
   FETCH_MODELS = 'FETCH_MODELS',          // payload: { baseUrl, apiKey }
   TEST_CONNECTION = 'TEST_CONNECTION',    // payload: { baseUrl, apiKey }
   GET_TAB_CONTEXT = 'GET_TAB_CONTEXT',    // 「附加当前页」：取当前标签页上下文
@@ -107,7 +117,6 @@ export enum MessageType {
   // Content Script -> Background
   PAGE_CONTEXT_RESULT = 'PAGE_CONTEXT_RESULT',    // payload: PageContext
   OPEN_SIDEPANEL = 'OPEN_SIDEPANEL',              // FAB 点击触发
-  HIDE_FAB_ON_SITE = 'HIDE_FAB_ON_SITE',          // FAB 小叉叉触发，payload: { hostname }
   ASK_SELECTION = 'ASK_SELECTION',                // 选中浮窗「问 AI」，payload: { selection }
   TRANSLATE_SELECTION = 'TRANSLATE_SELECTION',    // 选中浮窗「翻译」，payload: { selection }
 

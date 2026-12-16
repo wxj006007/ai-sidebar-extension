@@ -1,95 +1,222 @@
-import React, { useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { ArrowLeft, Ellipsis, FileDown, History, Pencil, Pin, PinOff, Plus, Search, SearchX, Trash2, X } from 'lucide-react';
+import type { Conversation } from '../../shared/types';
 import { useChat } from '../context/ChatContext';
+import { createMarkdownExport, groupConversations } from './conversationHistory';
+import '../styles/history.css';
 
-interface Props {
-  /** 选中/新建对话后回调（用于从设置页跳回对话页） */
-  onSwitched?: () => void;
+const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' });
+const date = new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric' });
+
+interface ActionsProps {
+  conversation: Conversation;
+  anchor: DOMRect;
+  onClose: () => void;
 }
 
-export default function ConversationList({ onSwitched }: Props) {
+function ConversationActions({ conversation, anchor, onClose }: ActionsProps) {
+  const { state, dispatch } = useChat();
+  const [action, setAction] = useState<'menu' | 'rename' | 'delete'>('menu');
+  const [title, setTitle] = useState(conversation.title);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const conversationId = conversation.id;
+  const generating = conversationId === state.generatingConversationId;
+  const menuPosition = anchor.top < window.innerHeight / 2
+    ? { top: anchor.bottom + 4 } : { bottom: window.innerHeight - anchor.top + 4 };
+
+  useLayoutEffect(() => {
+    if (!dialog.current?.open) dialog.current?.showModal();
+  }, []);
+
+  function download() {
+    const { filename, markdown } = createMarkdownExport(conversation, state.settings);
+    const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    dialog.current?.close();
+  }
+
+  function confirm(event: FormEvent) {
+    event.preventDefault();
+    if (action === 'rename' && title.trim()) {
+      dispatch({ type: 'RENAME_CONVERSATION', conversationId, title: title.trim() });
+    } else if (action === 'delete' && !generating) {
+      dispatch({ type: 'DELETE_CONVERSATION', conversationId });
+    }
+    dialog.current?.close();
+  }
+
+  const deleting = action === 'delete';
+  const label = deleting ? '删除对话' : '重命名对话';
+  return (
+    <dialog
+      ref={dialog}
+      className={action === 'menu' ? 'history-menu' : 'history-dialog'}
+      style={action === 'menu' ? { ...menuPosition, right: window.innerWidth - anchor.right } : undefined}
+      aria-label={action === 'menu' ? '对话操作' : label}
+      onClose={onClose}
+      onClick={event => {
+        if (event.target === event.currentTarget) dialog.current?.close();
+      }}
+    >
+      {action === 'menu' ? (
+        <div>
+          <button onClick={() => {
+            dispatch({ type: 'TOGGLE_PIN', conversationId });
+            dialog.current?.close();
+          }}>
+            {conversation.pinned ? <><PinOff size={16} />取消置顶</> : <><Pin size={16} />置顶</>}
+          </button>
+          <button onClick={() => setAction('rename')}><Pencil size={16} />重命名</button>
+          <button onClick={download}><FileDown size={16} />导出 Markdown</button>
+          <button
+            className="history-delete"
+            disabled={generating}
+            title={generating ? '请等回复结束后再删除' : undefined}
+            onClick={() => setAction('delete')}
+          >
+            <Trash2 size={16} />删除对话
+          </button>
+        </div>
+      ) : (
+        <form onSubmit={confirm}>
+          <h2>{deleting ? '删除这段对话？' : label}</h2>
+          {deleting ? (
+            <p>「{conversation.title}」及其中的所有消息将永久删除。</p>
+          ) : (
+            <input
+              aria-label="对话标题"
+              value={title}
+              autoFocus
+              onFocus={event => event.currentTarget.select()}
+              onChange={event => setTitle(event.target.value)}
+            />
+          )}
+          <div className="history-confirm">
+            <button type="button" className="secondary-button" autoFocus={deleting} onClick={() => dialog.current?.close()}>
+              取消
+            </button>
+            <button
+              type="submit"
+              className={deleting ? 'primary-button history-delete' : 'primary-button'}
+              disabled={deleting ? generating : !title.trim()}
+            >
+              {deleting ? '确认删除' : '保存'}
+            </button>
+          </div>
+        </form>
+      )}
+    </dialog>
+  );
+}
+
+export default function ConversationList({ onClose }: { onClose: () => void }) {
   const { state, dispatch, createNewConversation } = useChat();
-  const [isOpen, setIsOpen] = useState(false);
-
-  // 历史列表只展示有内容的对话；0 条消息的「新对话」只是占位，不是历史
-  const historyConversations = state.conversations.filter((c) => c.messages.length > 0);
-
-  const handleSwitch = (id: string) => {
-    dispatch({ type: 'SWITCH_CONVERSATION', conversationId: id });
-    setIsOpen(false);
-    onSwitched?.();
-  };
-
-  const handleNew = () => {
-    createNewConversation();
-    setIsOpen(false);
-    onSwitched?.();
-  };
-
-  const handleDelete = (e: React.MouseEvent, id: string) => {
-    e.stopPropagation();
-    dispatch({ type: 'DELETE_CONVERSATION', conversationId: id });
-  };
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState<{ id: string; anchor: DOMRect } | null>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const groups = useMemo(() => groupConversations(state.conversations, query), [state.conversations, query]);
+  const active = selected && state.conversations.find(conversation => conversation.id === selected.id);
+  const hasQuery = !!query.trim();
 
   return (
-    <div className="relative">
-      <button
-        onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center gap-1 px-2 py-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition-colors"
-        title="对话列表"
-      >
-        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h7" />
-        </svg>
-        <span className="text-xs text-gray-400">{historyConversations.length}</span>
-      </button>
-
-      {isOpen && (
-        <>
-          <div className="fixed inset-0 z-10" onClick={() => setIsOpen(false)} />
-          <div className="absolute left-0 top-full mt-1 z-20 w-64 bg-white rounded-xl shadow-lg border border-gray-200 py-2 max-h-[300px] overflow-y-auto">
-            <button
-              onClick={handleNew}
-              className="w-full px-4 py-2 text-left text-sm text-primary-600 hover:bg-primary-50 flex items-center gap-2"
-            >
-              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-              </svg>
-              新建对话
+    <div className="history-panel">
+      <header className="history-wrap">
+        <div className="history-heading">
+          <button className="icon-button" aria-label="返回对话" title="返回对话" onClick={onClose}>
+            <ArrowLeft size={19} />
+          </button>
+          <h1>历史记录</h1>
+          <button className="primary-button" onClick={() => {
+            createNewConversation();
+            onClose();
+          }}>
+            <Plus size={16} />新对话
+          </button>
+        </div>
+        <div className="history-search">
+          <Search size={16} />
+          <input
+            ref={search}
+            type="search"
+            aria-label="搜索标题或消息"
+            placeholder="搜索标题或消息"
+            value={query}
+            onChange={event => setQuery(event.target.value)}
+            onKeyDown={event => {
+              if (event.key !== 'Escape') return;
+              if (event.nativeEvent.isComposing || query) event.stopPropagation();
+              if (!event.nativeEvent.isComposing) setQuery('');
+            }}
+          />
+          {query && (
+            <button className="icon-button" aria-label="清空搜索" title="清空搜索" onClick={() => {
+              setQuery('');
+              search.current?.focus();
+            }}>
+              <X size={15} />
             </button>
+          )}
+        </div>
+      </header>
 
-            <div className="border-t border-gray-100 my-1" />
-
-            {historyConversations.map((conv) => (
-              <div
-                key={conv.id}
-                onClick={() => handleSwitch(conv.id)}
-                className={`group px-4 py-2.5 cursor-pointer hover:bg-gray-50 flex items-center justify-between ${
-                  conv.id === state.currentConversationId ? 'bg-primary-50' : ''
-                }`}
-              >
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm text-gray-800 truncate">{conv.title}</p>
-                  <p className="text-[10px] text-gray-400">
-                    {conv.messages.length} 条消息 · {new Date(conv.updatedAt).toLocaleDateString('zh-CN')}
-                  </p>
-                </div>
-                <button
-                  onClick={(e) => handleDelete(e, conv.id)}
-                  className="p-1 text-gray-400 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity"
-                  title="删除对话"
-                >
-                  <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </button>
-              </div>
-            ))}
-
-            {historyConversations.length === 0 && (
-              <p className="px-4 py-3 text-sm text-gray-400 text-center">暂无历史对话</p>
-            )}
+      <div className="history-results" key={query.trim()}>
+        {groups.size === 0 && (
+          <div className="history-empty" role="status">
+            {hasQuery ? <SearchX size={30} /> : <History size={30} />}
+            {hasQuery ? '没有找到匹配的对话' : '暂无历史记录'}
           </div>
-        </>
+        )}
+        <div className="history-wrap">
+          {Array.from(groups, ([label, entries]) => (
+            <section key={label}>
+              <h2>{label === '已置顶' && <Pin size={13} />}{label}</h2>
+              {entries.map(({ conversation, snippet }) => {
+                const { id, title, messages, updatedAt } = conversation;
+                const generating = id === state.generatingConversationId;
+                const failed = messages[messages.length - 1].error;
+                const current = id === state.currentConversationId;
+                const formatter = label === '今天' || label === '昨天' ? clock : date;
+                return (
+                  <div className="history-row" key={id}>
+                    <button
+                      className="history-open"
+                      aria-current={current || undefined}
+                      title={title}
+                      onClick={() => {
+                        dispatch({ type: 'SWITCH_CONVERSATION', conversationId: id });
+                        onClose();
+                      }}
+                    >
+                      <span className="history-title">{title}</span>
+                      <span className="history-details">
+                        {generating && <span>{state.stopping ? '正在停止' : '正在回复'} · </span>}
+                        {!generating && failed && !snippet && <span className="history-failed">回复失败 · </span>}
+                        {snippet || `${messages.length} 条消息 · ${formatter.format(updatedAt)}`}
+                      </span>
+                    </button>
+                    <button
+                      className="icon-button"
+                      aria-label={`更多操作，${title}`}
+                      aria-haspopup="dialog"
+                      title="更多操作"
+                      onClick={event => setSelected({ id, anchor: event.currentTarget.getBoundingClientRect() })}
+                    >
+                      <Ellipsis size={18} />
+                    </button>
+                  </div>
+                );
+              })}
+            </section>
+          ))}
+        </div>
+      </div>
+      {selected && active && (
+        <ConversationActions conversation={active} anchor={selected.anchor} onClose={() => setSelected(null)} />
       )}
     </div>
   );
