@@ -19,9 +19,11 @@ export interface PanelPlatform {
 
 const { CONVERSATIONS, CURRENT_CONVERSATION } = STORAGE_KEYS;
 
+export const optionsPage = document.body.classList.contains('options-page');
+
 export const extensionPlatform: PanelPlatform = {
   connect(receive, disconnect) {
-    const port = chrome.runtime.connect({ name: 'sidepanel' });
+    const port = chrome.runtime.connect({ name: optionsPage ? 'options' : 'sidepanel' });
     port.onMessage.addListener(receive);
     port.onDisconnect.addListener(disconnect);
     return {

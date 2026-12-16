@@ -71,10 +71,14 @@ function Thread({ openSettings }: { openSettings: () => void }) {
 
 type View = 'chat' | 'history' | 'settings';
 
-export default function App() {
-  const [view, setView] = useState<View>('chat');
+export default function App({ standalone }: { standalone: boolean }) {
+  const [view, setView] = useState<View>(standalone ? 'settings' : 'chat');
   const { state, currentConversation, createNewConversation, notify, historyError } = useChat();
   const openSettings = () => setView('settings');
+  function openOptions() {
+    if (!globalThis.chrome?.runtime?.openOptionsPage) return openSettings();
+    void chrome.runtime.openOptionsPage().catch(openSettings);
+  }
   const close = () => setView('chat');
   const title = currentConversation.messages.length ? currentConversation.title : 'AI Sidebar';
 
@@ -91,6 +95,7 @@ export default function App() {
   }, [state.settings.theme]);
 
   useEffect(() => {
+    if (standalone) return;
     function shortcuts(event: KeyboardEvent) {
       if (view === 'settings' || document.querySelector('dialog[open]')) return;
       if (event.key === 'Escape' && view === 'history') close();
@@ -101,11 +106,11 @@ export default function App() {
     }
     window.addEventListener('keydown', shortcuts);
     return () => window.removeEventListener('keydown', shortcuts);
-  }, [view, createNewConversation]);
+  }, [standalone, view, createNewConversation]);
 
   return (
     <main className="panel">
-      {view === 'settings' && <SettingsPanel onClose={close} />}
+      {view === 'settings' && <SettingsPanel onClose={standalone ? undefined : close} />}
       {view === 'history' && <ConversationList onClose={close} />}
       {view === 'chat' && <>
         <header className="topbar">
@@ -113,7 +118,7 @@ export default function App() {
           <h1 className={title === 'AI Sidebar' ? 'brand' : undefined} title={title}>{title}</h1>
           <button className="icon-button" title="新建对话 (⌘/Ctrl + Shift + O)" aria-label="新建对话" onClick={createNewConversation}><SquarePen /></button>
           <button className="icon-button" title="历史记录" onClick={() => setView('history')}><History /></button>
-          <button className="icon-button" title="设置" onClick={openSettings}><Settings /></button>
+          <button className="icon-button" title="设置" onClick={openOptions}><Settings /></button>
         </header>
         <Thread key={currentConversation.id} openSettings={openSettings} />
         <ChatInput key={'input-' + currentConversation.id} onOpenSettings={openSettings} />

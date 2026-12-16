@@ -6,6 +6,7 @@ import { collectPageContext } from './page-context.ts';
 
 interface Panel {
   port: chrome.runtime.Port;
+  initialized?: boolean;
   windowId?: number;
   generation?: { requestId?: string; controller: AbortController; reply: Reply };
 }
@@ -53,7 +54,7 @@ function saveSettings(
     const settings = normalizeSettings({ ...current, ...patch });
     await chrome.storage.local.set({ [STORAGE_KEYS.SETTINGS]: settings });
     for (const panel of panels) {
-      if (panel !== sender && panel.windowId == null) continue;
+      if (panel !== sender && !panel.initialized) continue;
       post(panel, {
         type: MessageType.SETTINGS_UPDATED,
         requestId: panel === sender ? requestId : undefined,
@@ -162,24 +163,28 @@ async function panelWindow(port: chrome.runtime.Port): Promise<number | undefine
 
 async function initializePanel(panel: Panel) {
   // 先定位窗口再读取配置，定位期间其他窗口的保存也要包含在首份设置里。
-  const windowId = await panelWindow(panel.port).catch(() => undefined);
+  const windowId = panel.port.name === 'sidepanel' ? await panelWindow(panel.port).catch(() => undefined) : undefined;
   const settings = await writes.then(readSettings);
   if (!post(panel, { type: MessageType.SETTINGS_UPDATED, payload: settings })) return;
+  panel.initialized = true;
   if (windowId == null) return;
   panel.windowId = windowId;
   deliverActions(windowId);
 }
 
 chrome.runtime.onConnect.addListener((port) => {
-  if (port.name !== 'sidepanel') return;
+  if (port.name !== 'sidepanel' && port.name !== 'options') return;
+  const isSidebar = port.name === 'sidepanel';
   const panel: Panel = { port };
   panels.add(panel);
-  if (panels.size === 1) void chrome.storage.local.set({ side_panel_open: true });
+  if (isSidebar) void chrome.storage.local.set({ side_panel_open: true });
   port.onMessage.addListener((message: ExtensionMessage) => handleMessage(panel, message));
   port.onDisconnect.addListener(() => {
     panels.delete(panel);
     panel.generation?.controller.abort();
-    if (panels.size === 0) void chrome.storage.local.set({ side_panel_open: false });
+    if (isSidebar && ![...panels].some(item => item.port.name === 'sidepanel')) {
+      void chrome.storage.local.set({ side_panel_open: false });
+    }
   });
 });
 

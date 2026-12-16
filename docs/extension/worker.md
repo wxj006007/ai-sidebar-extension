@@ -1,6 +1,6 @@
 # MV3 后台
 
-从 `src/background/service-worker.ts` 的 `handleMessage` 追踪侧栏请求。消息名和数据类型在 `src/shared/types.ts`，端口名为 `sidepanel`。
+从 `src/background/service-worker.ts` 的 `handleMessage` 追踪侧栏请求。消息名和数据类型在 `src/shared/types.ts`，侧栏和独立设置页的端口名分别为 `sidepanel` 和 `options`。设置页共用配置读写、测试连接和获取模型协议，接收配置广播，不绑定网页操作窗口，也不计入侧栏打开状态。
 
 后台用 esbuild 打包为 `dist/background/service-worker.js`，以经典脚本直接注册。扩展安装或重载时通过 `setPanelBehavior({ openPanelOnActionClick: true })` 注册工具栏行为。网页悬浮按钮、划词工具栏和右键菜单在用户手势内调用 `sidePanel.open`。
 

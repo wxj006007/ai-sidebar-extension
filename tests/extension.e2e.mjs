@@ -130,15 +130,23 @@ test('Chromium 扩展原生流程', { timeout: 90000 }, async t => {
   });
 
   await t.test('模型的独立地址和 Key 可单独使用，回复可停止', async () => {
+    const opened = browser.waitForEvent('page');
     await button('设置').click();
-    await panel.locator('input[name="baseUrl"]').fill('');
-    await panel.getByLabel('API Key', { exact: true }).fill('');
-    await button('编辑模型 fake-model').click();
-    await panel.getByText('为此模型单独设置 API').click();
-    await panel.locator('input[name="modelUrl"]').fill(fixture.http + '/override/v1');
-    await panel.locator('.settings-editor').getByLabel('API Key', { exact: true }).fill('fixture-model');
-    await button('保存设置').click();
-    await textbox().waitFor();
+    const options = await opened;
+    await options.waitForURL(extensionOrigin + '/src/options/index.html');
+    await options.getByRole('button', { name: '编辑模型 fake-model' }).waitFor();
+    if (process.env.SIDEBAR_SCREENSHOTS) {
+      await options.screenshot({ path: join(process.env.SIDEBAR_SCREENSHOTS, 'options.png') });
+    }
+    await options.locator('input[name="baseUrl"]').fill('');
+    await options.getByLabel('API Key', { exact: true }).fill('');
+    await options.getByRole('button', { name: '编辑模型 fake-model' }).click();
+    await options.getByText('为此模型单独设置 API').click();
+    await options.locator('input[name="modelUrl"]').fill(fixture.http + '/override/v1');
+    await options.locator('.settings-editor').getByLabel('API Key', { exact: true }).fill('fixture-model');
+    await options.getByRole('button', { name: '保存设置' }).click();
+    await options.getByText('设置已保存').waitFor();
+    await options.close();
     await send('请停止这次回复');
     await panel.getByText('试验中的思考', { exact: true }).last().waitFor();
     await button('停止生成').click();
@@ -169,16 +177,16 @@ test('Chromium 扩展原生流程', { timeout: 90000 }, async t => {
     async function preferences() {
       panel = await browser.newPage();
       await panel.setViewportSize({ width: 320, height: 700 });
-      await panel.goto(panelURL);
-      await button('设置').click();
+      await panel.goto(extensionOrigin + '/src/options/index.html');
       await button('使用偏好').click();
+      assert.equal(await storage('side_panel_open'), false);
     }
     await preferences();
     await panel.getByLabel('网址或域名').fill(fixture.http + '/example');
     await button('添加').click();
     await panel.getByText('127.0.0.1', { exact: true }).waitFor();
     await button('保存设置').click();
-    await textbox().waitFor();
+    await panel.getByText('设置已保存').waitFor();
     await panel.close();
     await runUntil(async () => await storage('side_panel_open') === false);
     assert.deepEqual((await settings()).hiddenFabSites, ['127.0.0.1']);
@@ -189,9 +197,9 @@ test('Chromium 扩展原生流程', { timeout: 90000 }, async t => {
     await preferences();
     await button('恢复显示').click();
     await button('保存设置').click();
-    await textbox().waitFor();
-    await panel.close();
+    await panel.getByText('设置已保存').waitFor();
     await fab.waitFor();
+    await panel.close();
     await article.close();
   });
 

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Boxes, Check, SlidersHorizontal } from 'lucide-react';
 import { isValidBaseUrl } from '../../shared/settings';
 import type { SavedModel, Settings } from '../../shared/types';
@@ -17,7 +17,7 @@ const tabs = [
   { id: 'preferences', label: '使用偏好', Icon: SlidersHorizontal },
 ] as const;
 
-export default function SettingsPanel({ onClose }: { onClose: () => void }) {
+export default function SettingsPanel({ onClose }: { onClose?: () => void }) {
   const { state: { settings }, saveSettings, notify } = useChat();
   const [tab, setTab] = useState<(typeof tabs)[number]['id']>('models');
   const [draft, setDraft] = useState<Draft>({});
@@ -47,6 +47,16 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
     if (JSON.stringify(changes[key]) === JSON.stringify(settings[key])) delete changes[key];
   }
   const dirty = Object.keys(changes).length > 0;
+
+  useEffect(() => {
+    if (onClose || !dirty) return;
+    function confirmDiscard(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener('beforeunload', confirmDiscard);
+    return () => window.removeEventListener('beforeunload', confirmDiscard);
+  }, [onClose, dirty]);
 
   function update(patch: Draft) {
     setDraft(current => ({ ...current, ...patch }));
@@ -79,21 +89,22 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
     if (changes.baseUrl && !isValidBaseUrl(changes.baseUrl)) {
       return reportError('baseUrl', '请填写有效的服务地址，以 http:// 或 https:// 开头');
     }
-    if (!dirty) return onClose();
+    if (!dirty) return onClose?.();
     setSaving(true);
     setError('');
     const result = await saveSettings(changes);
     setSaving(false);
     if (!result.ok) return setError(result.error || '设置保存失败，请重试');
     notify('设置已保存');
-    onClose();
+    setDraft({});
+    onClose?.();
   }
 
   return (
     <div className="settings-panel">
       <header className="settings-header">
         <div className="settings-heading">
-          <button
+          {onClose ? <button
             className="icon-button"
             title="返回对话"
             aria-label="返回对话"
@@ -101,8 +112,8 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
             onClick={() => dirty ? discardDialog.current?.showModal() : onClose()}
           >
             <ArrowLeft size={19} />
-          </button>
-          <h1>设置</h1>
+          </button> : <img src="/icons/icon.svg" width="32" height="32" alt="" />}
+          <h1>{onClose ? '设置' : 'AI Sidebar'}</h1>
         </div>
         <nav className="settings-tabs" aria-label="设置分类">
           {tabs.map(({ id, label, Icon }) => (
@@ -114,6 +125,7 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
       </header>
 
       <fieldset ref={services} className="settings-content" disabled={saving} hidden={tab !== 'models'}>
+        {!onClose && <h2 className="settings-wrap settings-title">模型服务</h2>}
         <ModelSettings
           form={form}
           update={update}
@@ -124,6 +136,7 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
         />
       </fieldset>
       <fieldset className="settings-content" disabled={saving} hidden={tab !== 'preferences'}>
+        {!onClose && <h2 className="settings-wrap settings-title">使用偏好</h2>}
         <Preferences
           form={form}
           update={update}
@@ -134,20 +147,20 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
       <footer className="settings-footer">
         <div className="settings-wrap">
           {error && <p className="settings-error" role="alert">{error}</p>}
-          <button className="primary-button" onClick={save} disabled={saving}>
+          <button className="primary-button" onClick={save} disabled={saving || (!onClose && !dirty)}>
             <Check size={17} />{saving ? '正在保存…' : '保存设置'}
           </button>
         </div>
       </footer>
 
-      <dialog className="settings-discard" ref={discardDialog} aria-labelledby="discard-title">
+      {onClose && <dialog className="settings-discard" ref={discardDialog} aria-labelledby="discard-title">
         <h2 id="discard-title">放弃未保存的更改？</h2>
         <p>返回对话后，本次修改会丢失。</p>
         <div className="settings-row">
           <button className="secondary-button" onClick={() => discardDialog.current?.close()}>继续编辑</button>
           <button className="primary-button" onClick={onClose}>放弃更改</button>
         </div>
-      </dialog>
+      </dialog>}
     </div>
   );
 }

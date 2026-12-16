@@ -39,10 +39,10 @@ test.beforeEach(() => {
   };
 });
 
-function connect(t, windowId = 1) {
+function connect(t, windowId = 1, name = 'sidepanel') {
   const replies = [];
   const port = {
-    name: 'sidepanel', sender: { documentId: String(windowId) },
+    name, sender: { documentId: String(windowId) },
     onMessage: event(), onDisconnect: event(), postMessage: (msg) => replies.push(msg),
   };
   chrome.runtime.onConnect.emit(port);
@@ -235,4 +235,19 @@ test('侧栏连接前连续问 AI，先选的片段采集较慢时仍按原序�
   gate.resolve();
   await setImmediate();
   assert.deepEqual(panel.replies.slice(1).map(action => action.payload.selection), ['甲', '乙']);
+});
+
+test('设置标签页同步配置，既不占用侧栏也不接收网页操作', async t => {
+  const panel = connect(t);
+  await panel.send('GET_SETTINGS');
+  const options = connect(t, 1, 'options');
+  await options.send('GET_SETTINGS');
+  await panel.send('SAVE_SETTINGS', 'theme', { theme: 'dark' });
+  assert.equal(options.replies.findLast(m => m.type === 'SETTINGS_UPDATED').payload.theme, 'dark');
+  chrome.runtime.onMessage.emit({ type: 'ASK_SELECTION', payload: { selection: '片段' } }, { tab: { windowId: 1, id: 1 } });
+  await setImmediate();
+  assert.equal(panel.replies.at(-1).type, 'ASK_WITH_SELECTION');
+  assert.ok(!options.replies.some(m => m.type === 'ASK_WITH_SELECTION'));
+  panel.disconnect();
+  assert.equal(storage.side_panel_open, false);
 });

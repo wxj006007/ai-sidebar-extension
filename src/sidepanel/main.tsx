@@ -2,7 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import { ChatProvider } from './context/ChatContext';
-import { extensionPlatform } from './platform';
+import { extensionPlatform, optionsPage } from './platform';
 import './styles/index.css';
 
 const root = createRoot(document.getElementById('root')!);
@@ -15,10 +15,10 @@ async function start() {
     document.body.classList.add('preview');
   }
   try {
-    const history = await platform.load();
+    const history = optionsPage ? { conversations: [], currentConversationId: null } : await platform.load();
     root.render(
       <StrictMode>
-        <ChatProvider platform={platform} history={history}><App /></ChatProvider>
+        <ChatProvider platform={platform} history={history}><App standalone={optionsPage} /></ChatProvider>
       </StrictMode>
     );
   } catch {

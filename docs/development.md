@@ -30,6 +30,6 @@ npm run test:extension
 
 测试使用临时 Chromium 用户目录，自动构建并加载 `dist`。本地假网关检查真正发送的模型与测试 Key。侧栏从网页悬浮按钮和浏览器工具栏分别打开，测试会检查真实的侧栏上下文。需要观察 Chromium 界面时用 `SIDEBAR_HEADFUL=1 npm run test:extension`。使用 `SIDEBAR_SCREENSHOTS=/绝对目录 npm run test:extension` 可另存原生界面快照。
 
-Vite 构建侧栏，`scripts/build-worker.mjs` 生成单文件后台。开发构建会保留上一次的资源供已经打开的页面使用。发布时从干净的检出构建。构建后在扩展管理页重新加载，再刷新已打开的测试网页。
+Vite 构建侧栏和[独立设置页](http://127.0.0.1:5173/src/options/)，`scripts/build-worker.mjs` 生成单文件后台。开发构建会保留上一次的资源供已经打开的页面使用。发布时从干净的检出构建。构建后在扩展管理页重新加载，再刷新已打开的测试网页。
 
 图标源文件位于 `public/icons/icon.svg`。修改后运行 `npm run icons` 重新生成工具栏和网页按钮用的 PNG。

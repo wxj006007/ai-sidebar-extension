@@ -418,3 +418,55 @@ summary.catalog-group-heading:focus-visible { outline-offset: -2px; }
 .settings-discard button { flex: 1; }
 .settings-discard .primary-button { background: var(--danger); }
 .settings-discard .primary-button:hover { background: var(--danger); filter: brightness(.92); }
+
+.options-page .settings-heading { gap: 10px; margin: 0; }
+.options-page .settings-header { padding-block: 8px; }
+.options-page .settings-wrap.settings-title {
+  margin-inline: auto;
+  font-size: 23px;
+  font-weight: 650;
+  padding-top: 20px;
+}
+
+@media (min-width: 780px) {
+  .options-page .panel { width: 100%; }
+  .options-page .settings-panel {
+    display: grid;
+    grid-template-columns: minmax(218px, 24%) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    max-width: 1160px;
+    width: 100%;
+    margin-inline: auto;
+    border-inline: 1px solid var(--line);
+  }
+  .options-page .settings-header {
+    grid-row: 1 / -1;
+    padding: 28px 18px;
+    background: var(--soft);
+    border-right: 1px solid var(--line);
+  }
+  .options-page .settings-heading { padding-inline: 12px; }
+  .options-page .settings-tabs {
+    grid-auto-flow: row;
+    padding: 0;
+    margin-top: 24px;
+    gap: 6px;
+  }
+  .options-page .settings-tabs button {
+    justify-content: flex-start;
+    min-height: 44px;
+    padding-inline: 16px;
+    gap: 12px;
+    font-size: 14px;
+  }
+  .options-page .settings-tabs button:hover { background: var(--hover); }
+  .options-page .settings-tabs button[aria-pressed='true'] { background: var(--tint); box-shadow: none; }
+  .options-page .settings-wrap { max-width: 720px; padding-inline: 40px; }
+  .options-page .settings-wrap.settings-title { padding-top: 38px; font-size: 26px; }
+  .options-page .settings-panel h2:not(.settings-title) { font-size: 16px; }
+  .options-page .settings-content section { padding-block: 26px; }
+  .options-page .settings-footer { padding-block: 18px; }
+  .options-page .settings-footer .settings-wrap { display: flex; align-items: center; gap: 12px; }
+  .options-page .settings-footer .settings-error { margin: 0; }
+  .options-page .settings-footer .primary-button { margin-left: auto; width: 136px; }
+}
