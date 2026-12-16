@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DEFAULT_SETTINGS } from '../src/shared/constants.ts';
-import { isReady, normalizeSettings, resolveModelConfig } from '../src/shared/settings.ts';
+import { applySettingsPatch, isReady, normalizeSettings, resolveModelConfig } from '../src/shared/settings.ts';
 
 test('旧模型名、纯字符串列表与页面模式迁移后可跨读取定位', () => {
   assert.deepEqual(normalizeSettings(null), DEFAULT_SETTINGS);
@@ -54,4 +54,17 @@ test('旧隐藏域名和新粘贴的网址按 hostname 去重，排除非网页�
   const settings = normalizeSettings({ hiddenFabSites });
   assert.deepEqual(settings.hiddenFabSites, ['old.test', 'blog.old.test']);
   assert.deepEqual(normalizeSettings(settings), settings);
+});
+
+test('思考强度跟随模型 uid，切回默认移除参数，拒绝无效档位', () => {
+  const initial = normalizeSettings({ model: 'a', savedModels: [
+    { uid: 'a', id: 'same', reasoningLevels: ['low', 'high'] },
+    { uid: 'b', id: 'same', reasoningLevels: [], reasoningEffort: 'high' },
+  ] });
+  const high = applySettingsPatch(initial, { modelEffort: { uid: 'a', effort: 'high' } });
+  assert.equal(resolveModelConfig(high).reasoningEffort, 'high');
+  assert.equal(resolveModelConfig({ ...high, model: 'b' }).reasoningEffort, undefined);
+  assert.throws(() => applySettingsPatch(high, { modelEffort: { uid: 'a', effort: 'max' } }));
+  const reset = applySettingsPatch(high, { modelEffort: { uid: 'a', effort: '' } });
+  assert.deepEqual(reset, initial);
 });

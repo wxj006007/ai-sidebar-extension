@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS } from '../shared/constants';
-import { normalizeSettings } from '../shared/settings';
+import { applySettingsPatch, normalizeSettings } from '../shared/settings';
 import { MessageType } from '../shared/types';
 import type { PanelPlatform } from './platform';
 
@@ -45,12 +45,12 @@ export const previewPlatform: PanelPlatform = {
             });
             break;
           case MessageType.SAVE_SETTINGS:
-            settings = normalizeSettings({ ...settings, ...payload });
+            settings = applySettingsPatch(settings, payload);
             sessionStorage.setItem(settingsKey, JSON.stringify(settings));
             respond(MessageType.SETTINGS_UPDATED, settings);
             break;
           case MessageType.FETCH_MODELS:
-            respond(MessageType.MODELS_RESULT, { models });
+            respond(MessageType.MODELS_RESULT, { models, reasoningLevels: { 'gpt-5.9': ['low', 'medium', 'high'] } });
             break;
           case MessageType.TEST_CONNECTION:
             respond(MessageType.TEST_RESULT, { ok: true, modelCount: models.length });

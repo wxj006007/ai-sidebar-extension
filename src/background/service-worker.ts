@@ -1,6 +1,6 @@
 import { CONTEXT_MENU_ID, CONTEXT_MENU_SUMMARIZE_ID, STORAGE_KEYS } from '../shared/constants.ts';
-import { isReady, normalizeSettings, resolveModelConfig } from '../shared/settings.ts';
-import { MessageType, type ExtensionMessage, type Settings } from '../shared/types.ts';
+import { applySettingsPatch, isReady, normalizeSettings, resolveModelConfig } from '../shared/settings.ts';
+import { MessageType, type ExtensionMessage, type Settings, type SettingsPatch } from '../shared/types.ts';
 import { listModels, streamReply, type Reply } from './openai.ts';
 import { collectPageContext } from './page-context.ts';
 
@@ -45,13 +45,13 @@ function postStatus(panel: Panel, settings: Settings) {
 }
 
 function saveSettings(
-  patch: Partial<Settings>,
+  patch: SettingsPatch,
   sender: Panel,
   requestId?: string
 ) {
   writes = writes.then(async () => {
     const current = await readSettings();
-    const settings = normalizeSettings({ ...current, ...patch });
+    const settings = applySettingsPatch(current, patch);
     await chrome.storage.local.set({ [STORAGE_KEYS.SETTINGS]: settings });
     for (const panel of panels) {
       if (panel !== sender && !panel.initialized) continue;
@@ -210,11 +210,11 @@ async function handleMessage(panel: Panel, message: ExtensionMessage) {
       const testing = type === MessageType.TEST_CONNECTION;
       const resultType = testing ? MessageType.TEST_RESULT : MessageType.MODELS_RESULT;
       try {
-        const models = await listModels(payload ?? {});
+        const catalog = await listModels(payload ?? {});
         post(panel, {
           type: resultType,
           requestId,
-          payload: testing ? { ok: true, modelCount: models.length } : { models },
+          payload: testing ? { ok: true, modelCount: catalog.models.length } : catalog,
         });
       } catch (cause) {
         const error = errorMessage(cause);

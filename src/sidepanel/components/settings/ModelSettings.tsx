@@ -1,7 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Boxes, ChevronDown, Pencil, Plus, Trash2 } from 'lucide-react';
 import { v4 as uuid } from 'uuid';
 import type { SavedModel, Settings } from '../../../shared/types';
+import { effortLabel } from '../../../shared/reasoning';
+import { isValidBaseUrl } from '../../../shared/settings';
+import { useChat } from '../../context/ChatContext';
+import EffortSelect from '../EffortSelect';
 import Connection from './Connection';
 
 export function withModel(settings: Settings, input: SavedModel) {
@@ -26,6 +30,61 @@ interface Props {
   onFinish: () => void;
 }
 
+const resetEffort = { reasoningLevels: undefined, reasoningEffort: undefined };
+
+function ModelEffort({ form, editor, change }: {
+  form: Settings;
+  editor: SavedModel;
+  change: (patch: Partial<SavedModel>) => void;
+}) {
+  const { fetchModels } = useChat();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const id = editor.id.trim();
+  const baseUrl = editor.baseUrl?.trim() || form.baseUrl.trim();
+  const apiKey = editor.apiKey?.trim() || form.apiKey.trim();
+  const latest = useRef(change);
+  latest.current = change;
+  const request = useRef(0);
+  useEffect(() => {
+    setBusy(false);
+    setError('');
+    return () => { request.current++; };
+  }, [id, baseUrl, apiKey]);
+
+  async function refresh() {
+    const version = ++request.current;
+    setBusy(true);
+    setError('');
+    const result = await fetchModels(baseUrl, apiKey);
+    if (version !== request.current) return;
+    setBusy(false);
+    if (result.error) return setError(result.error);
+    if (!result.models?.includes(id)) return setError('此服务的模型列表中找不到当前 ID');
+    const levels = result.reasoningLevels?.[id];
+    if (!Array.isArray(levels)) return setError('服务没有返回该模型的档位');
+    latest.current({
+      reasoningLevels: levels,
+      reasoningEffort: levels.includes(editor.reasoningEffort ?? '') ? editor.reasoningEffort : undefined,
+    });
+  }
+
+  let hint = '通用档位，请按服务支持情况选择';
+  if (editor.reasoningLevels) {
+    hint = editor.reasoningLevels.length ? '已读取服务支持的档位' : '此模型没有可选档位';
+  }
+  return <div>
+    <EffortSelect model={editor} disabled={busy} onChange={effort => change({ reasoningEffort: effort || undefined })} />
+    <div className="settings-row">
+      <small>{hint}</small>
+      <button className="settings-link" disabled={busy || !id || !isValidBaseUrl(baseUrl)} onClick={refresh}>
+        {busy ? '读取中…' : '读取档位'}
+      </button>
+    </div>
+    {error && <p role="alert" className="settings-error">{error}</p>}
+  </div>;
+}
+
 function ModelEditor({ form, update, editor, onFinish }: Props & { editor: SavedModel }) {
   const editing = form.savedModels.some(model => model.uid === editor.uid);
   const [customApi, setCustomApi] = useState(Boolean(editor.baseUrl || editor.apiKey));
@@ -41,7 +100,7 @@ function ModelEditor({ form, update, editor, onFinish }: Props & { editor: Saved
           required
           spellCheck={false}
           value={editor.id}
-          onChange={event => change({ id: event.target.value })}
+          onChange={event => change({ id: event.target.value, ...resetEffort })}
           placeholder="例如 gpt-4o-mini"
         />
       </label>
@@ -54,9 +113,10 @@ function ModelEditor({ form, update, editor, onFinish }: Props & { editor: Saved
           placeholder="默认显示模型 ID"
         />
       </label>
+      <ModelEffort form={form} editor={editor} change={change} />
       <details open={customApi} onToggle={event => setCustomApi(event.currentTarget.open)}>
         <summary><ChevronDown size={16} />为此模型单独设置 API</summary>
-        <Connection form={form} model={editor} onChange={change} />
+        <Connection form={form} model={editor} onChange={patch => change({ ...patch, ...resetEffort })} />
       </details>
       <div className="settings-row">
         <button className="secondary-button" onClick={() => update({ editor: undefined })}>取消</button>
@@ -91,7 +151,8 @@ function ModelList({ form, update }: Pick<Props, 'form' | 'update'>) {
     <div className="settings-list">
       {form.savedModels.map(model => {
         const label = model.alias || model.id;
-        const detail = [model.alias && model.id, model.baseUrl, model.apiKey && '独立密钥'].filter(Boolean).join(' · ');
+        const detail = [model.alias && model.id, model.baseUrl, model.apiKey && '独立密钥',
+          model.reasoningEffort && '思考强度 ' + effortLabel(model.reasoningEffort)].filter(Boolean).join(' · ');
         return (
           <div className="settings-model" key={model.uid}>
             <label title={label}>
@@ -147,8 +208,16 @@ export default function ModelSettings(props: Props) {
         <p className="settings-hint">可接入 OpenAI 及兼容其接口的服务</p>
         <Connection
           form={form}
-          onChange={update}
-          onAdd={editor ? undefined : id => update(withModel(form, { uid: uuid(), id }))}
+          onChange={patch => {
+            const inherits = (item: SavedModel) => 'baseUrl' in patch ? !item.baseUrl : !item.apiKey;
+            const changes: Parameters<typeof update>[0] = { ...patch };
+            if (form.savedModels.some(item => inherits(item) && (item.reasoningLevels || item.reasoningEffort))) {
+              changes.savedModels = form.savedModels.map(item => inherits(item) ? { ...item, ...resetEffort } : item);
+            }
+            if (editor && inherits(editor)) changes.editor = { ...editor, ...resetEffort };
+            update(changes);
+          }}
+          onAdd={editor ? undefined : (id, reasoningLevels) => update(withModel(form, { uid: uuid(), id, reasoningLevels }))}
         />
       </section>
       <section>

@@ -201,3 +201,15 @@ svg.lucide-loader-circle { animation: spin 1s linear infinite; }
   .tool-grid .tool { min-height: 50px; padding-block: 9px; }
 }
 @media (max-height: 475px) { .mascot { display: none; } }
+
+.effort-select { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+.effort-select select {
+  min-width: 0;
+  max-width: 65%;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+.effort-select select:disabled { opacity: .65; cursor: default; }

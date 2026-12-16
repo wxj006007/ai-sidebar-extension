@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { MAX_IMAGES_PER_MESSAGE } from '../../shared/constants';
 import { isReady } from '../../shared/settings';
-import { MessageType, type ChatMessage, type ExtensionMessage, type PageContext, type Settings } from '../../shared/types';
+import { MessageType, type ChatMessage, type ExtensionMessage, type PageContext, type SettingsPatch, type ModelCatalog } from '../../shared/types';
 import type { HistorySnapshot, PanelPlatform } from '../platform';
 import { chatReducer, initialState, newConversation } from './chat-state';
 import { canSend, compose, emptyDraft, historyFor, pageImages, splitPrompt, type Draft } from './compose';
@@ -161,13 +161,13 @@ function useChatController(platform: PanelPlatform, history: HistorySnapshot) {
     else dispatch({ type: 'CREATE_CONVERSATION', conversation: newConversation() });
   }
 
-  async function saveSettings(patch: Partial<Settings>) {
+  async function saveSettings(patch: SettingsPatch) {
     const result = await port.request(MessageType.SAVE_SETTINGS, patch);
     if (result?.type === MessageType.SETTINGS_UPDATED) return { ok: true, error: undefined };
     return { ok: false, error: (result?.payload?.message || unavailable) as string };
   }
 
-  async function fetchModels(baseUrl: string, apiKey: string): Promise<{ models?: string[]; error?: string }> {
+  async function fetchModels(baseUrl: string, apiKey: string): Promise<Partial<ModelCatalog> & { error?: string }> {
     const result = await port.request(MessageType.FETCH_MODELS, { baseUrl, apiKey });
     return result?.payload ?? { error: unavailable };
   }

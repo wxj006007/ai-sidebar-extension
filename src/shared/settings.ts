@@ -1,6 +1,7 @@
 import { v5 as uuidv5 } from 'uuid';
 import { DEFAULT_SETTINGS } from './constants.ts';
-import type { SavedModel, Settings } from './types.ts';
+import { readLevels, effortChoices } from './reasoning.ts';
+import type { SavedModel, Settings, SettingsPatch } from './types.ts';
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -37,6 +38,10 @@ function normalizeModels(raw: unknown, selected: string) {
       const value = text(source[key]);
       if (value) model[key] = value;
     }
+    const levels = readLevels(source.reasoningLevels);
+    if (levels) model.reasoningLevels = levels;
+    const effort = text(source.reasoningEffort);
+    if (effort && effortChoices(model).includes(effort)) model.reasoningEffort = effort;
     models.push(model);
   }
 
@@ -82,12 +87,27 @@ export function normalizeSettings(raw: unknown): Settings {
   };
 }
 
+// 从最新设置按 uid 更新一个模型，侧栏切档时避免写回整份旧的模型列表。
+export function applySettingsPatch(current: Settings, patch: SettingsPatch): Settings {
+  const { modelEffort, ...fields } = patch;
+  if (modelEffort) {
+    const { uid, effort } = modelEffort;
+    const model = current.savedModels.find(item => item.uid === uid);
+    if (!model || (effort && !effortChoices(model).includes(effort))) {
+      throw new Error('模型或思考档位已变更，请重新选择');
+    }
+    fields.savedModels = current.savedModels.map(item => item.uid === uid ? { ...item, reasoningEffort: effort } : item);
+  }
+  return normalizeSettings({ ...current, ...fields });
+}
+
 export function resolveModelConfig(settings: Settings) {
   const active = findModel(settings.savedModels, settings.model);
   return {
     baseUrl: text(active?.baseUrl) || text(settings.baseUrl),
     apiKey: text(active?.apiKey) || text(settings.apiKey),
     modelId: text(active?.id),
+    ...(active?.reasoningEffort && { reasoningEffort: active.reasoningEffort }),
   };
 }
 

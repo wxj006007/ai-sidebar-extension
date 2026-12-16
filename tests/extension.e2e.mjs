@@ -38,7 +38,10 @@ async function startFixture() {
     if (req.url.endsWith('/models')) {
       res.setHeader('Content-Type', 'application/json');
       const ids = ['fake-model', 'gpt-5.9', 'deepseek-v4-flash-anthropic', 'sub2api-gpt-5.10', 'gpt-image-2'];
-      res.end(JSON.stringify({ data: ids.map(id => ({ id })) }));
+      const data = ids.map(id => ({ id }));
+      if (req.url.startsWith('/override')) data[0].reasoning_levels = ['none', 'medium'];
+      else data[0].supported_reasoning_levels = [{ effort: 'low' }, { effort: 'high' }];
+      res.end(JSON.stringify({ data }));
       return;
     }
     const packet = (delta) => 'data: ' + JSON.stringify({ choices: [{ delta }] });
@@ -129,6 +132,24 @@ test('Chromium 扩展原生流程', { timeout: 90000 }, async t => {
     assert.equal(fixture.requests.at(-1).payload.model, 'fake-model');
   });
 
+  await t.test('按网关档位切换思考强度，重开后保留并传给聊天接口', async () => {
+    assert.ok(!('reasoning_effort' in fixture.requests.at(-1).payload));
+    await panel.setViewportSize({ width: 320, height: 700 });
+    await button(/切换模型.*fake-model/).click();
+    const effort = panel.getByLabel('思考强度', { exact: true });
+    assert.deepEqual(await effort.locator('option').evaluateAll(nodes => nodes.map(n => n.value)), ['', 'low', 'high']);
+    await effort.selectOption('high');
+    await button(/切换模型.*思考强度高/).waitFor();
+    if (process.env.SIDEBAR_SCREENSHOTS) {
+      await panel.screenshot({ path: join(process.env.SIDEBAR_SCREENSHOTS, 'effort.png') });
+    }
+    await panel.reload();
+    await button(/切换模型.*思考强度高/).waitFor();
+    await send('按高强度回答');
+    await panel.getByText('收到测试请求。', { exact: true }).nth(1).waitFor();
+    assert.equal(fixture.requests.at(-1).payload.reasoning_effort, 'high');
+  });
+
   await t.test('模型的独立地址和 Key 可单独使用，回复可停止', async () => {
     const opened = browser.waitForEvent('page');
     await button('设置').click();
@@ -138,12 +159,24 @@ test('Chromium 扩展原生流程', { timeout: 90000 }, async t => {
     if (process.env.SIDEBAR_SCREENSHOTS) {
       await options.screenshot({ path: join(process.env.SIDEBAR_SCREENSHOTS, 'options.png') });
     }
+    const edit = options.getByRole('button', { name: '编辑模型 fake-model' });
+    await edit.click();
+    const setting = options.getByLabel('思考强度', { exact: true });
+    assert.equal(await setting.inputValue(), 'high');
+    await setting.selectOption('low');
+    await options.getByRole('button', { name: '取消', exact: true }).click();
+    assert.equal((await settings()).savedModels[0].reasoningEffort, 'high');
     await options.locator('input[name="baseUrl"]').fill('');
     await options.getByLabel('API Key', { exact: true }).fill('');
-    await options.getByRole('button', { name: '编辑模型 fake-model' }).click();
+    await edit.click();
     await options.getByText('为此模型单独设置 API').click();
     await options.locator('input[name="modelUrl"]').fill(fixture.http + '/override/v1');
     await options.locator('.settings-editor').getByLabel('API Key', { exact: true }).fill('fixture-model');
+    await options.getByRole('button', { name: '读取档位' }).click();
+    await options.getByText('已读取服务支持的档位').waitFor();
+    assert.deepEqual(await setting.locator('option').evaluateAll(nodes => nodes.map(n => n.value)), ['', 'none', 'medium']);
+    assert.equal(await setting.inputValue(), '');
+    await setting.selectOption('none');
     await options.getByRole('button', { name: '保存设置' }).click();
     await options.getByText('设置已保存').waitFor();
     await options.close();
@@ -154,6 +187,7 @@ test('Chromium 扩展原生流程', { timeout: 90000 }, async t => {
     await panel.getByText('已停止生成', { exact: true }).waitFor();
     assert.equal((await settings()).apiKey, '');
     assert.equal(fixture.requests.at(-1).auth, 'Bearer fixture-model');
+    assert.equal(fixture.requests.at(-1).payload.reasoning_effort, 'none');
   });
 
   await t.test('叉号仅本页生效，永久名单按域名保存并可恢复', async () => {

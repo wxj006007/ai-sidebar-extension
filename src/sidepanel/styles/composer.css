@@ -82,6 +82,9 @@
   box-shadow: var(--shadow);
 }
 .model-switcher .popover-content { left: 9px; right: auto; width: min(272px, calc(100% - 18px)); font-size: 13px; }
+.model-trigger small { color: var(--accent); font-size: 11px; max-width: 4em; overflow: hidden; text-overflow: ellipsis; }
+.model-effort { padding: 9px 9px 4px; border-top: 1px solid var(--line); margin-top: 5px; }
+.model-effort small { display: block; color: var(--muted); margin-top: 5px; font-size: 11px; }
 .model-filter, .manage-models { color: var(--muted); padding: 9px; }
 .model-filter { border-bottom: 1px solid var(--line); margin-bottom: 5px; }
 .model-filter input { flex: 1; min-width: 0; background: transparent; outline: none; }

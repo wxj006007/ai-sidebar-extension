@@ -10,9 +10,9 @@
 
 | 请求 | 请求体 | 发起端回执 |
 | --- | --- | --- |
-| `SAVE_SETTINGS` | `Partial<Settings>` | `SETTINGS_UPDATED` 带完整设置，或 `SETTINGS_SAVE_ERROR` 带 `message` |
+| `SAVE_SETTINGS` | `SettingsPatch` | `SETTINGS_UPDATED` 带完整设置，或 `SETTINGS_SAVE_ERROR` 带 `message` |
 | `TEST_CONNECTION` | `baseUrl`、`apiKey` | `TEST_RESULT` 带 `ok` 和 `modelCount` 或 `error` |
-| `FETCH_MODELS` | `baseUrl`、`apiKey` | `MODELS_RESULT` 带 `models` 或 `error` |
+| `FETCH_MODELS` | `baseUrl`、`apiKey` | `MODELS_RESULT` 带 `models` 和可选的 `reasoningLevels` 或 `error` |
 | `GET_TAB_CONTEXT` | 空 | `TAB_CONTEXT_RESULT` 带 `PageContext`，缺正文时为 `null` |
 | `SEND_MESSAGE` | `text`、可选的 `images` 和 `history` | `RECEIVE_REPLY_CHUNK` 后以 `RECEIVE_REPLY_DONE` 或 `RECEIVE_REPLY_ERROR` 结束 |
 | `STOP_GENERATION` | 空，沿用发送时的 ID | 当前生成以 `RECEIVE_REPLY_DONE` 结束，过期 ID 会被忽略 |
@@ -21,7 +21,9 @@
 
 - `src/shared/settings.ts` 集中处理持久化数据。新增字段时同步 `Settings`、`DEFAULT_SETTINGS` 和 `normalizeSettings`。旧列表按原序号和模型名生成稳定的 UUID，下一次保存时写入。当前模型优先按 `uid` 定位，旧模型名按同名列表中的第一项迁移。
 - `resolveModelConfig` 逐项解析模型专用地址和 Key，空字段继承全局值。上游使用 `modelId`。`isReady` 要求真实模型名、Key 和 HTTP(S) 地址。测试和拉取从表单取得完整草稿，调用 `GET /models`，空 Key 会省略鉴权头。
-- 设置写入统一经过 `saveSettings` 队列。每次读最新值、合并改动并等待 `chrome.storage.local.set` 成功，再确认并向其他已初始化的面板广播无 ID 的更新。切换模型只发 `{ model: uid }`。数组字段整体替换，同时修改同一字段以最后落盘的值为准。隐藏站点也经过此队列。
+- 设置写入统一经过 `saveSettings` 队列。每次读最新值、合并改动并等待 `chrome.storage.local.set` 成功，再确认并向其他已初始化的面板广播无 ID 的更新。切换强度时发送 `{ modelEffort: { uid, effort } }`，后台按最新列表校验并更新该实例。切换模型只发 `{ model: uid }`。数组字段整体替换，同时修改同一字段以最后落盘的值为准。隐藏站点也经过此队列。
+
+模型目录读取 reasoning_levels 字符串数组和 supported_reasoning_levels 对象数组，按完整模型 ID 关联档位。旧模型缺少档位和选择时沿用服务端默认。请求聊天接口时只为显式选择了强度的模型发送 reasoning_effort。
 
 ## 生成与网页
 

@@ -1,6 +1,7 @@
 import { SYSTEM_PROMPT } from '../shared/constants.ts';
 import { isValidBaseUrl } from '../shared/settings.ts';
-import type { HistoryEntry } from '../shared/types.ts';
+import { readLevels } from '../shared/reasoning.ts';
+import type { HistoryEntry, ModelCatalog } from '../shared/types.ts';
 
 interface Endpoint {
   baseUrl: string;
@@ -43,14 +44,25 @@ async function request(endpoint: Endpoint, path: string, options: RequestInit) {
   return response;
 }
 
-export async function listModels(endpoint: Endpoint): Promise<string[]> {
+export async function listModels(endpoint: Endpoint): Promise<ModelCatalog> {
   const response = await request(endpoint, 'models', { signal: AbortSignal.timeout(15000) });
   const body = await response.json().catch(() => null);
   if (!Array.isArray(body?.data)) {
     throw new Error(apiError(body) || '服务未返回有效的模型列表，请检查 API 地址');
   }
-  return body.data.map((model: { id?: string }) => model?.id)
-    .filter((id: unknown) => typeof id === 'string' && id.trim());
+  const models = new Set<string>();
+  const levels = new Map<string, string[]>();
+  for (const row of body.data) {
+    const id = typeof row?.id === 'string' ? row.id.trim() : '';
+    if (!id) continue;
+    models.add(id);
+    const offered = readLevels(row.reasoning_levels) ?? readLevels(row.supported_reasoning_levels);
+    if (offered) levels.set(id, offered);
+    else if (row.reasoning === false) levels.set(id, []);
+  }
+  const catalog: ModelCatalog = { models: [...models] };
+  if (levels.size) catalog.reasoningLevels = Object.fromEntries(levels);
+  return catalog;
 }
 
 function toApiContent(text: string, images?: string[]) {
@@ -107,7 +119,7 @@ function parseThinking(raw: string, reasoning: string): Reply {
 }
 
 export async function* streamReply(
-  config: Endpoint & { modelId: string },
+  config: Endpoint & { modelId: string; reasoningEffort?: string },
   { text, images, history = [] }: Prompt,
   signal: AbortSignal
 ): AsyncGenerator<Reply> {
@@ -118,7 +130,7 @@ export async function* streamReply(
   ];
   const response = await request(config, 'chat/completions', {
     method: 'POST',
-    body: JSON.stringify({ model: config.modelId, messages, stream: true }),
+    body: JSON.stringify({ model: config.modelId, messages, stream: true, reasoning_effort: config.reasoningEffort }),
     signal,
   });
 

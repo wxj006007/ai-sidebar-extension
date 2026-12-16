@@ -3,7 +3,7 @@ import {
   Activity, Check, ChevronDown, CircleCheck, Download, Eye, EyeOff, LockKeyhole, Plus, Search, X,
 } from 'lucide-react';
 import { isValidBaseUrl } from '../../../shared/settings';
-import type { SavedModel, Settings } from '../../../shared/types';
+import type { ModelCatalog, SavedModel, Settings } from '../../../shared/types';
 import { useChat } from '../../context/ChatContext';
 import { groupModels } from '../../modelGroups';
 
@@ -13,13 +13,12 @@ interface Props {
   form: Settings;
   model?: SavedModel;
   onChange: (changes: Partial<Credentials>) => void;
-  onAdd?: (id: string) => void;
+  onAdd?: (id: string, levels?: string[]) => void;
 }
 
-interface Feedback extends Credentials {
+interface Feedback extends Credentials, Partial<ModelCatalog> {
   error?: string;
   message?: string;
-  models?: string[];
 }
 
 function Catalog({ models, saved, onAdd, onClose }: {
@@ -104,9 +103,9 @@ export default function Connection({ form, model, onChange, onAdd }: Props) {
       const message = modelCount === undefined ? '连接成功' : '连接成功，发现 ' + modelCount + ' 个模型';
       setResult({ ...connection, message, error: ok ? undefined : error || '连接失败' });
     } else {
-      const { models, error } = await fetchModels(baseUrl, apiKey);
+      const { models, reasoningLevels, error } = await fetchModels(baseUrl, apiKey);
       setResult(models?.length
-        ? { ...connection, models: [...new Set(models.map(id => id.trim()))] }
+        ? { ...connection, models, reasoningLevels }
         : { ...connection, error: error || '服务未返回模型列表，请手动添加' }
       );
     }
@@ -173,7 +172,10 @@ export default function Connection({ form, model, onChange, onAdd }: Props) {
         <Catalog
           models={feedback.models}
           saved={form.savedModels}
-          onAdd={onAdd}
+          onAdd={id => {
+            const levels = feedback.reasoningLevels?.[id];
+            onAdd(id, Array.isArray(levels) ? levels : undefined);
+          }}
           onClose={() => setResult(undefined)}
         />
       )}

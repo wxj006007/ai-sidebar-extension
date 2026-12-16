@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Box, Check, ChevronDown, CirclePlus, Search, Settings2 } from 'lucide-react';
 import { useChat } from '../context/ChatContext';
+import { effortLabel } from '../../shared/reasoning';
+import EffortSelect from './EffortSelect';
 import { groupSavedModels } from '../modelGroups';
 
 export function Popover({ label, button, children, className = '' }: {
@@ -43,6 +45,14 @@ function ModelList({ close, manage }: { close: () => void; manage: () => void })
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const groups = groupSavedModels(settings.savedModels, query);
+  const current = settings.savedModels.find(model => model.uid === settings.model);
+  async function setEffort(uid: string, effort: string) {
+    setBusy(true);
+    setError('');
+    const result = await saveSettings({ modelEffort: { uid, effort } });
+    setBusy(false);
+    if (!result.ok) setError(result.error || '切换思考强度失败');
+  }
   async function activate(model: string) {
     if (model === settings.model) return close();
     setBusy(true);
@@ -74,6 +84,10 @@ function ModelList({ close, manage }: { close: () => void; manage: () => void })
         </div>
       ))}
     </div>
+    {current && current.reasoningLevels?.length !== 0 && <div className="model-effort">
+      <EffortSelect model={current} disabled={busy} onChange={value => setEffort(current.uid, value)} />
+      {!current.reasoningLevels && <small>通用档位，请按服务支持情况选择</small>}
+    </div>}
     {error && <p className="model-error" role="alert">{error}</p>}
     <button className="manage-models" onClick={manage}><Settings2 size={16} />管理模型</button>
   </>;
@@ -86,9 +100,10 @@ export default function ModelSwitcher({ onOpenSettings }: { onOpenSettings: () =
     return <button onClick={onOpenSettings} className="model-trigger"><CirclePlus size={16} />连接模型</button>;
   }
   const label = current?.alias || current?.id || '选择模型';
+  const effort = current?.reasoningEffort && effortLabel(current.reasoningEffort);
   return (
-    <Popover className="model-switcher" label={'切换模型，当前为' + label}
-      button={<><Box size={16} /><span>{label}</span><ChevronDown size={14} /></>}>
+    <Popover className="model-switcher" label={'切换模型，当前为' + label + (effort ? '，思考强度' + effort : '')}
+      button={<><Box size={16} /><span>{label}</span>{effort && <small>{effort}</small>}<ChevronDown size={14} /></>}>
       {close => <ModelList close={close} manage={onOpenSettings} />}
     </Popover>
   );

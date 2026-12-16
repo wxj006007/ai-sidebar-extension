@@ -54,6 +54,8 @@ export type PageContextMode =
 export interface SavedModel {
   uid: string;         // 内部唯一标识（uuid，持久化）
   id: string;          // 模型 ID（API 调用使用的模型名，不保证唯一）
+  reasoningLevels?: string[]; // 网关声明的可选档位，空数组表示没有可选档位
+  reasoningEffort?: string;   // 未选择时使用服务端默认值
   alias?: string;      // 用户自定义显示名（UI 展示优先于 id）
   baseUrl?: string;    // 该模型专用的 base_url（为空则使用全局 baseUrl）
   apiKey?: string;     // 该模型专用的 API Key（为空则使用全局 apiKey）
@@ -70,6 +72,15 @@ export interface Settings {
   pageContextMode: PageContextMode; // 右键问 AI 时附带的页面上下文范围
   savedModels: SavedModel[];  // 用户收藏的模型列表（持久化、可编辑、可删）
   hiddenFabSites: string[];   // 使用偏好中永久隐藏悬浮按钮的 hostname 列表
+}
+
+export type SettingsPatch = Partial<Settings> & {
+  modelEffort?: { uid: string; effort: string };
+};
+
+export interface ModelCatalog {
+  models: string[];
+  reasoningLevels?: Record<string, string[]>;
 }
 
 /** 历史消息（发给后端拼 OpenAI messages 用） */
@@ -92,7 +103,7 @@ export enum MessageType {
   STOP_GENERATION = 'STOP_GENERATION',
   CHECK_STATUS = 'CHECK_STATUS',
   GET_SETTINGS = 'GET_SETTINGS',
-  SAVE_SETTINGS = 'SAVE_SETTINGS',        // payload: Partial<Settings>
+  SAVE_SETTINGS = 'SAVE_SETTINGS',        // payload: SettingsPatch
   FETCH_MODELS = 'FETCH_MODELS',          // payload: { baseUrl, apiKey }
   TEST_CONNECTION = 'TEST_CONNECTION',    // payload: { baseUrl, apiKey }
   GET_TAB_CONTEXT = 'GET_TAB_CONTEXT',    // 「附加当前页」：取当前标签页上下文
@@ -104,7 +115,7 @@ export enum MessageType {
   STATUS_UPDATE = 'STATUS_UPDATE',
   SETTINGS_UPDATED = 'SETTINGS_UPDATED',          // payload: Settings
   SETTINGS_SAVE_ERROR = 'SETTINGS_SAVE_ERROR',    // payload: { message }（保存失败，如存储配额超限）
-  MODELS_RESULT = 'MODELS_RESULT',                // payload: { models?, error? }
+  MODELS_RESULT = 'MODELS_RESULT',                // payload: ModelCatalog 或 { error }
   TEST_RESULT = 'TEST_RESULT',                    // payload: { ok, error?, modelCount? }（仅连通性结果，不回传列表）
   ASK_WITH_SELECTION = 'ASK_WITH_SELECTION',      // payload: PageContext（右键触发，预填上下文）
   TAB_CONTEXT_RESULT = 'TAB_CONTEXT_RESULT',      // payload: PageContext（「附加当前页」结果）

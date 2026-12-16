@@ -251,3 +251,17 @@ test('设置标签页同步配置，既不占用侧栏也不接收网页操作',
   panel.disconnect();
   assert.equal(storage.side_panel_open, false);
 });
+
+test('兼容 Magpie 的两种档位格式，未知与明确无档位的模型分别处理', async t => {
+  const panel = connect(t);
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ data: [
+    { id: 'vendor/a', reasoning_levels: ['low', 'high', 'high'] },
+    { id: 'b', supported_reasoning_levels: [{ effort: 'none' }, { effort: 'xhigh' }, null] },
+    { id: 'c', reasoning_levels: [] }, { id: 'd' }, { id: 'e', reasoning: false },
+  ] }));
+  await panel.send('FETCH_MODELS', 'fetch', { baseUrl: 'https://models.test/v1' });
+  assert.deepEqual(panel.replies[0].payload, {
+    models: ['vendor/a', 'b', 'c', 'd', 'e'],
+    reasoningLevels: { 'vendor/a': ['low', 'high'], b: ['none', 'xhigh'], c: [], e: [] },
+  });
+});
