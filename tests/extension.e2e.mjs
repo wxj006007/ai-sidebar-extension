@@ -161,14 +161,33 @@ test('Chromium 扩展原生流程', { timeout: 90000 }, async t => {
     const article = await browser.newPage();
     await article.goto(fixture.http);
     const fab = article.locator('#__ai_sidebar_fab_host__');
+    await article.locator('main').evaluate(main => { main.style.height = '200vh'; });
+    await fab.waitFor();
+    const start = await fab.boundingBox();
+    assert.equal(start.width, 32);
+    assert.equal(start.height, 32);
+    assert.equal(start.x + start.width, await article.evaluate(() => document.documentElement.clientWidth));
     await fab.hover();
+    await article.mouse.down();
+    await article.mouse.move(start.x + 16, start.y - 84, { steps: 5 });
+    await article.mouse.up();
+    await runUntil(async () => (await storage('fab_top_ratio')) > 0);
     const box = await fab.boundingBox();
-    await article.mouse.click(box.x + box.width - 4, box.y + 4);
+    assert.ok(Math.abs(box.y - start.y + 100) <= 1);
+    assert.equal(box.x, start.x);
+    if (process.env.SIDEBAR_SCREENSHOTS) {
+      await article.screenshot({
+        path: join(process.env.SIDEBAR_SCREENSHOTS, 'fab.png'),
+        clip: { x: box.x - 128, y: box.y - 64, width: 160, height: 160 }, animations: 'disabled',
+      });
+    }
+    await article.mouse.click(box.x + box.width - 14, box.y - 6);
     await fab.waitFor({ state: 'detached' });
     assert.deepEqual((await settings()).hiddenFabSites, []);
     const second = await browser.newPage();
     await second.goto(fixture.http);
-    await second.locator('#__ai_sidebar_fab_host__').waitFor();
+    const secondBox = await second.locator('#__ai_sidebar_fab_host__').boundingBox();
+    assert.equal(secondBox.y, box.y);
     assert.equal(await fab.count(), 0);
     await second.close();
     await article.reload();

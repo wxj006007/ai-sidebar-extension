@@ -1,4 +1,4 @@
-// Content Script：网页上下文采集 + 圆形悬浮按钮（FAB）+ 选中浮窗工具条
+// Content Script：网页上下文采集 + 贴边悬浮按钮（FAB）+ 选中浮窗工具条
 // 作为自包含 IIFE 脚本部署（MV3 content_scripts 不支持 ES module）。
 // 注意：PAGE_TEXT_MAX_LENGTH / MAX_SELECTION_IMAGES 需与 src/shared/constants.ts 保持一致；
 //       SETTINGS_KEY 需与 src/shared/constants.ts 的 STORAGE_KEYS.SETTINGS 保持一致；
@@ -16,12 +16,11 @@
   var FAB_TOP_RATIO_KEY = 'fab_top_ratio';
   var SETTINGS_KEY = 'ai_sidebar_settings';
 
-  // 悬浮按钮的圆心位置按视口高度存储。
-  var FAB_SIZE = 44;          // 圆形直径
-  var FAB_RIGHT = 16;         // 距右边缘距离
-  var FAB_EDGE_GAP = 12;      // 距视口上/下边缘最小距离
+  // 悬浮按钮的中心位置按视口高度存储。
+  var FAB_SIZE = 32;          // 贴边按钮宽高
+  var FAB_EDGE_GAP = 20;      // 为关闭按钮及焦点轮廓预留空间
   var DRAG_THRESHOLD = 5;     // 超过该位移视为拖拽而非点击
-  var DEFAULT_TOP_RATIO = 0.75; // 默认圆心位于视口高度 75% 处（偏下）
+  var DEFAULT_TOP_RATIO = 0.75; // 默认中心位于视口高度 75% 处（偏下）
 
   // ---------------------------------------------------------------------------
   // 1) 网页上下文采集
@@ -180,7 +179,7 @@
   `;
 
   const fabHost = createHost('__ai_sidebar_fab_host__');
-  fabHost.style.right = FAB_RIGHT + 'px';
+  fabHost.style.right = '0';
   const fabRoot = fabHost.attachShadow({ mode: 'closed' });
   fabRoot.innerHTML = `
     <style>
@@ -192,21 +191,22 @@
         width: ${FAB_SIZE}px;
         height: ${FAB_SIZE}px;
         border: 1px solid #e6e5f1;
-        border-radius: 50%;
-        box-shadow: 0 4px 16px #211a5630, 0 1px 3px #211a5612;
+        border-right: 0;
+        border-radius: 16px 0 0 16px;
+        box-shadow: -2px 2px 10px #211a561c;
         touch-action: none;
-        transition: box-shadow .15s, transform .15s;
+        transition: box-shadow .15s, background .15s;
       }
       .fab img { width: 100%; height: 100%; object-fit: contain; }
       .fab:hover, .fab.dragging {
-        transform: translateY(-1px);
-        box-shadow: 0 6px 21px #352a8d3d, 0 1px 4px #211a561a;
+        background: #f6f5ff;
+        box-shadow: -2px 2px 12px #352a8d33;
       }
       .fab.dragging { cursor: grabbing; }
       .close {
         position: absolute;
-        top: -5px;
-        right: -5px;
+        top: -15px;
+        right: 5px;
         width: 18px;
         height: 18px;
         color: #69697c;
@@ -220,8 +220,8 @@
       .close svg { width: 11px; height: 11px; stroke-width: 2.2; }
       .close:hover { color: #635bdf; }
       .wrap:hover .close, .wrap:focus-within .close { opacity: 1; pointer-events: auto; }
-      .dragging + .close { opacity: 0; pointer-events: none; }
       @media (hover: none) { .close { opacity: 1; pointer-events: auto; } }
+      .wrap .fab.dragging + .close { opacity: 0; pointer-events: none; }
     </style>
     <div class="wrap">
       <button class="fab" type="button" title="AI Sidebar" aria-label="AI Sidebar">
