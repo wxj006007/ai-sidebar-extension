@@ -11,7 +11,7 @@ interface Panel {
 }
 
 const panels = new Set<Panel>();
-const pendingActions = new Map<number, ExtensionMessage>();
+const pendingActions = new Map<number, ExtensionMessage[]>();
 
 function post(panel: Panel, message: ExtensionMessage): boolean {
   if (!panels.has(panel)) return false;
@@ -103,11 +103,23 @@ async function runPageAction(
   imageUrl?: string
 ) {
   openPanel(tab.windowId);
+  // 先占位再并行采集，避免图片下载耗时改变用户划词顺序。
+  const queue = pendingActions.get(tab.windowId) ?? [];
+  const action: ExtensionMessage = { type };
+  queue.push(action);
+  pendingActions.set(tab.windowId, queue);
   const context = await collectPageContext(tab, selection, imageUrl ? [imageUrl] : []);
   if (type === MessageType.SUMMARIZE_PAGE) context.attachFullPage = true;
-  const action = { type, payload: context };
-  const panel = [...panels].reverse().find((p) => p.windowId === tab.windowId);
-  if (!panel || !post(panel, action)) pendingActions.set(tab.windowId, action);
+  action.payload = context;
+  deliverActions(tab.windowId);
+}
+
+function deliverActions(windowId: number) {
+  const queue = pendingActions.get(windowId);
+  const panel = [...panels].reverse().find(p => p.windowId === windowId);
+  if (!queue || !panel) return;
+  while (queue[0]?.payload && post(panel, queue[0])) queue.shift();
+  if (!queue.length) pendingActions.delete(windowId);
 }
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
@@ -164,8 +176,7 @@ async function initializePanel(panel: Panel) {
   if (!post(panel, { type: MessageType.SETTINGS_UPDATED, payload: settings })) return;
   if (windowId == null) return;
   panel.windowId = windowId;
-  const pending = pendingActions.get(windowId);
-  if (pending && post(panel, pending)) pendingActions.delete(windowId);
+  deliverActions(windowId);
 }
 
 chrome.runtime.onConnect.addListener((port) => {

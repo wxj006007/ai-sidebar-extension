@@ -1,3 +1,4 @@
+import { contextLabel } from '../../shared/context-format';
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, Copy, Pencil, RefreshCw, X } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
@@ -92,6 +93,11 @@ export default function ChatMessageBubble({ message, retry, openSettings }: Prop
     <article className={user ? 'question' : 'answer'}>
       {user ? (
         <div className="question-bubble">
+          {message.sources?.map((page, index) => (
+            <small key={index} title={page.url + '\n' + page.selection}>
+              {contextLabel(page, index)} · {page.selection || page.title || page.url}
+            </small>
+          ))}
           {source && <small title={source.url}>{source.title || source.url}</small>}
           {hasImages && <ImagePreview images={message.images!} />}
           {display && <p>{display}</p>}

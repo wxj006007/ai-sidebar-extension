@@ -13,24 +13,28 @@ export type Tool = keyof typeof tools;
 export interface Draft {
   text: string;
   images: string[];
-  context?: PageContext;
+  contexts: PageContext[];
   tool?: Tool;
   option?: string;
 }
-export const emptyDraft: Draft = { text: '', images: [] };
+export const emptyDraft: Draft = { text: '', images: [], contexts: [] };
 
-export function canSend(draft: Draft): boolean {
-  if (draft.tool === 'summary') return !!draft.context?.text;
-  if (draft.tool) return !!(draft.text.trim() || draft.context?.selection || draft.context?.text);
-  return !!(draft.text.trim() || draft.images.length || draft.context?.images?.length);
+export function pageImages(draft: Draft) {
+  return draft.contexts.flatMap(page => page.images ?? []);
 }
 
-function instruction({ tool, option, context }: Draft): string {
+export function canSend(draft: Draft): boolean {
+  if (draft.tool === 'summary') return draft.contexts.some(page => !!page.text);
+  if (draft.tool) return !!(draft.text.trim() || draft.contexts.some(page => page.selection || page.text));
+  return !!(draft.text.trim() || draft.images.length || pageImages(draft).length);
+}
+
+function instruction({ tool, option, contexts }: Draft): string {
   switch (tool) {
     case 'summary': return SUMMARIZE_PAGE_PROMPT;
     case 'translate':
       if (option && option !== '中英互译') return '请将下列内容翻译成' + option + '，忠实传达原意，保留原文格式。';
-      if (context?.selection) return TRANSLATE_SELECTION_PROMPT;
+      if (contexts.some(page => page.selection)) return TRANSLATE_SELECTION_PROMPT;
       return '请将下列内容翻译成中文，若原文为中文则翻译成英文。保留原文格式，只输出译文。';
     case 'polish': return '请用' + (option || '自然流畅') + '的表达润色下列文字，保留原意和原文语言，直接给出润色结果。';
     case 'ideas': return '围绕下列主题进行头脑风暴，按「' + (option || '创意发散') + '」的方式给出具体、有区别且可操作的建议。';
@@ -39,18 +43,21 @@ function instruction({ tool, option, context }: Draft): string {
 }
 
 export function compose(draft: Draft, mode: PageContextMode): ChatMessage {
-  const { context, tool } = draft;
+  const { contexts, tool } = draft;
+  const [context] = contexts;
   const input = draft.text.trim();
   const prompt = [instruction(draft), input].filter(Boolean).join('\n\n');
-  const content = buildUserContent(prompt, context, mode);
+  const content = buildUserContent(prompt, contexts, mode);
   const subject = input || context?.selection || context?.title || '当前页';
   const display = tool ? tools[tool].name + ' · ' + subject : input;
-  const images = [...(context?.images ?? []), ...draft.images];
+  const images = [...pageImages(draft), ...draft.images];
   return {
     id: crypto.randomUUID(), role: 'user', content, timestamp: Date.now(),
     displayContent: content === display ? undefined : display,
     images: images.length ? images : undefined,
-    source: context ? { title: context.title, url: context.url } : undefined,
+    sources: contexts.length ? contexts.map(({ title, url, selection, attachFullPage }) => ({
+      title, url, selection, attachFullPage,
+    })) : undefined,
   };
 }
 

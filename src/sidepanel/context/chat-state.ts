@@ -1,5 +1,5 @@
 import { DEFAULT_CONVERSATION_TITLE, DEFAULT_SETTINGS } from '../../shared/constants.ts';
-import type { ChatMessage, Conversation, Settings } from '../../shared/types.ts';
+import type { ChatMessage, Conversation, PageContext, Settings } from '../../shared/types.ts';
 import type { HistorySnapshot } from '../platform.ts';
 import { emptyDraft, type Draft } from './compose.ts';
 
@@ -38,6 +38,7 @@ type Action =
   | { type: 'SWITCH_CONVERSATION' | 'DELETE_CONVERSATION' | 'TOGGLE_PIN'; conversationId: string }
   | { type: 'RENAME_CONVERSATION'; conversationId: string; title: string }
   | { type: 'SET_SETTINGS'; settings: Settings }
+  | { type: 'ATTACH_PAGE'; conversationId: string; page: PageContext }
   | { type: 'DRAFT'; conversationId: string; patch: Partial<Draft> }
   | { type: 'SEND'; conversationId: string; messages: ChatMessage[]; reply: ChatMessage; clearDraft: boolean }
   | { type: 'REPLY'; requestId: string; patch: Partial<ChatMessage>; done: boolean }
@@ -71,6 +72,14 @@ export function chatReducer(state: ChatState, action: Action): ChatState {
       return { ...state, conversations: update(state, action.conversationId, c => ({ ...c, pinned: !c.pinned })) };
     case 'SET_SETTINGS':
       return { ...state, settings: action.settings, settingsLoaded: true };
+    case 'ATTACH_PAGE': {
+      const { conversationId, page } = action;
+      const previous = state.drafts[conversationId] ?? emptyDraft;
+      const contexts = [...previous.contexts.filter(item => !item.attachFullPage), page];
+      const fullPage = previous.contexts.find(item => item.attachFullPage);
+      if (fullPage && !page.attachFullPage) contexts.push(fullPage);
+      return chatReducer(state, { type: 'DRAFT', conversationId, patch: { contexts } });
+    }
     case 'DRAFT': {
       const previous = state.drafts[action.conversationId] ?? emptyDraft;
       const draft = { ...previous, ...action.patch };

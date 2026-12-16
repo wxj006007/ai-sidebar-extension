@@ -27,7 +27,7 @@
 
 `src/background/openai.ts` 组装 `POST /chat/completions`，解析 JSON 或逐行读取 SSE。每次推送的 `content` 和 `reasoning` 都是当前累计值，侧栏用它们替换原消息。流末尾会处理残余行。HTTP 错误、流内错误和空响应都走错误回执。每个端口独立管理当前请求。主动停止或新消息替换旧请求时保留已生成内容，端口断开会中止所属请求。
 
-`runPageAction` 在手势内调用 `chrome.sidePanel.open`，随后通过 `src/background/page-context.ts` 采集网页。端口按扩展文档所属窗口绑定。每个窗口在 worker 内存里暂存最近一次未投递的操作。右键总结在受限页面仍会通知侧栏，由侧栏检查 `context.text` 并提示。
+`runPageAction` 在手势内调用 `chrome.sidePanel.open`，随后通过 `src/background/page-context.ts` 采集网页。端口按扩展文档所属窗口绑定。每个窗口按触发顺序暂存未投递操作，采集完成且面板就绪后依次投递。右键总结在受限页面仍会通知侧栏，由侧栏检查 `context.text` 并提示。
 
 ## 验证
 

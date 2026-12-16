@@ -191,6 +191,34 @@ test('Chromium 扩展原生流程', { timeout: 90000 }, async t => {
     });
     assert.equal(context?.title, fakePageTitle);
     assert.equal(context?.text, fakePageText);
+
+    // 用同窗口可操作的侧栏文档检查划词、草稿和实际请求。
+    panel = await browser.newPage();
+    await panel.goto(panelURL);
+    await button('新建对话').click();
+    await textbox().fill('比较两条注释');
+    await article.bringToFront();
+    async function ask(text) {
+      await article.locator('p').evaluate((p, text) => {
+        const start = p.textContent.indexOf(text);
+        window.getSelection().setBaseAndExtent(p.firstChild, start, p.firstChild, start + text.length);
+      }, text);
+      await toolbar.click({ position: { x: 24, y: 17 } });
+      await toolbar.waitFor({ state: 'detached' });
+      await panel.locator('.context-chip').getByText(text, { exact: true }).waitFor();
+    }
+    await ask('屋顶花园');
+    await ask('吸收雨水');
+    await button('移除注释 1').click();
+    assert.deepEqual(await panel.locator('.context-chip p').allTextContents(), ['吸收雨水']);
+    await ask('传粉昆虫');
+    await button('发送').click();
+    await panel.locator('.question-bubble small').nth(1).waitFor();
+    await runUntil(() => fixture.requests.at(-1).payload?.messages?.at(-1).content.includes('比较两条注释'));
+    const prompt = fixture.requests.at(-1).payload.messages.at(-1).content;
+    assert.match(prompt, /【注释 1】.*片段:\n吸收雨水.*【注释 2】.*片段:\n传粉昆虫.*【问题】\n比较两条注释/s);
+    assert.equal(await panel.locator('.context-chip').count(), 0);
+    await panel.close();
     await worker.evaluate(async () => {
       const key = 'ai_sidebar_settings';
       const values = await chrome.storage.local.get(key);

@@ -4,7 +4,7 @@ import { isReady } from '../../shared/settings';
 import { MessageType, type ChatMessage, type ExtensionMessage, type PageContext, type Settings } from '../../shared/types';
 import type { HistorySnapshot, PanelPlatform } from '../platform';
 import { chatReducer, initialState, newConversation } from './chat-state';
-import { canSend, compose, emptyDraft, historyFor, splitPrompt, type Draft } from './compose';
+import { canSend, compose, emptyDraft, historyFor, pageImages, splitPrompt, type Draft } from './compose';
 import { usePanelPort } from './usePanelPort';
 
 const unavailable = '后台未响应，请稍后重试';
@@ -56,6 +56,8 @@ function useChatController(platform: PanelPlatform, history: HistorySnapshot) {
         if (payload?.status === 'error') notify(payload.message);
         break;
       case MessageType.ASK_WITH_SELECTION:
+        dispatch({ type: 'ATTACH_PAGE', conversationId: id, page: payload });
+        break;
       case MessageType.SUMMARIZE_PAGE:
       case MessageType.TRANSLATE_TEXT:
         setPageAction(message);
@@ -93,7 +95,7 @@ function useChatController(platform: PanelPlatform, history: HistorySnapshot) {
 
   function sendMessage() {
     if (reply || !isConfigured || !canSend(draft)) return;
-    if (draft.images.length + (draft.context?.images?.length || 0) > MAX_IMAGES_PER_MESSAGE) {
+    if (draft.images.length + pageImages(draft).length > MAX_IMAGES_PER_MESSAGE) {
       notify('最多附加 ' + MAX_IMAGES_PER_MESSAGE + ' 张图片，请移除多余图片');
       return;
     }
@@ -122,18 +124,15 @@ function useChatController(platform: PanelPlatform, history: HistorySnapshot) {
 
   // 网页入口和欢迎页共用同一条技能路径。配置未完成或正在生成时只挂到草稿，避免打断回复。
   function handlePageAction({ type, payload: context }: ExtensionMessage) {
-    if (type === MessageType.ASK_WITH_SELECTION) {
-      updateDraft({ context });
-      return;
-    }
     const summary = type === MessageType.SUMMARIZE_PAGE;
     if (summary && !context?.text) return notify(unreadable);
     const action: Draft = {
       ...emptyDraft, tool: summary ? 'summary' : 'translate',
-      context: summary ? { ...context, attachFullPage: true } : context,
+      contexts: [summary ? { ...context, attachFullPage: true } : context],
     };
     if (reply || !isConfigured) {
-      updateDraft({ context: action.context, tool: action.tool, option: undefined });
+      dispatch({ type: 'ATTACH_PAGE', conversationId: id, page: action.contexts[0] });
+      updateDraft({ tool: action.tool, option: undefined });
       notify(reply ? '已放入输入框，当前回复结束后可发送' : '请先连接模型，内容已暂存');
       return;
     }
@@ -153,7 +152,7 @@ function useChatController(platform: PanelPlatform, history: HistorySnapshot) {
     const context: PageContext | undefined = result?.payload;
     if (!context?.text) return notify(result ? unreadable : unavailable);
     if (summary) handlePageAction({ type: MessageType.SUMMARIZE_PAGE, payload: context });
-    else updateDraft({ context: { ...context, attachFullPage: true } });
+    else dispatch({ type: 'ATTACH_PAGE', conversationId: id, page: { ...context, attachFullPage: true } });
   }
 
   function createNewConversation() {

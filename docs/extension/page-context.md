@@ -4,7 +4,7 @@
 
 1. 右键菜单与选区工具条共用 `src/background/service-worker.ts` 的 `runPageAction`。它在用户手势内打开侧栏，再采集并按窗口投递。侧栏内的附页和总结通过 `GET_TAB_CONTEXT` 读取所属窗口的活动标签页。详见[后台协议](worker.md)。
 2. `src/background/page-context.ts` 的 `collectPageContext` 取得标签页标题和 URL，向内容脚本发送 `GET_PAGE_CONTEXT`。`public/content/content-script.js` 的 `getPageContext` 返回选区、正文和图片地址。正文优先取 `article`、`main` 或 `[role="main"]`，最后取 `body`，清理后截取前 32,000 字符。后台合并右键图片与选区图片，去重并压缩为 JPEG，最多 4 张。
-3. `src/sidepanel/context/ChatContext.tsx` 将选区放入草稿，或触发翻译和总结。受限页面可能只有标题和 URL，附页和总结都要求 `context.text` 有正文。
+3. `src/sidepanel/context/ChatContext.tsx` 将每次「问 AI」的选区按顺序追加到当前草稿，按注释编号保留各自的来源和图片，或触发翻译和总结。受限页面可能只有标题和 URL，附页和总结都要求 `context.text` 有正文。
 4. 发送时，`src/sidepanel/context/compose.ts` 的 `compose` 把工具指令和输入交给 `src/shared/context-format.ts` 的 `buildUserContent`。消息 `content` 保存当时的网页快照，后续历史和重试复用这份内容。
 
 ## 正文范围

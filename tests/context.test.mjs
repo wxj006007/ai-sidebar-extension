@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { compose, emptyDraft, splitPrompt } from '../src/sidepanel/context/compose.ts';
+import { chatReducer, initialState } from '../src/sidepanel/context/chat-state.ts';
 import {
   CONTEXT_WINDOW_RADIUS,
   buildUserContent,
@@ -122,4 +124,22 @@ test('空白归一化保持选区可定位，纯空白上下文不注入正文�
 
   const noPageContext = { selection: '', title: '', url: '', text: '不应发送的正文' };
   assert.equal(buildUserContent('仅问题', noPageContext, 'window'), '仅问题');
+});
+
+test('连续问 AI 保留草稿，多段注释按顺序发送，编辑只替换问题', () => {
+  let state = initialState({ conversations: [] });
+  const conversationId = state.currentConversationId;
+  state = chatReducer(state, { type: 'DRAFT', conversationId, patch: { text: '比较差异' } });
+  for (const selection of ['第一段', '第二段']) {
+    const page = { ...baseContext, selection, text: '背景 第一段 第二段', images: [selection] };
+    state = chatReducer(state, { type: 'ATTACH_PAGE', conversationId, page });
+  }
+  const draft = state.drafts[conversationId];
+  const message = compose(draft, 'full');
+  assert.deepEqual(message.images, ['第一段', '第二段']);
+  assert.equal(message.content.match(/背景 第一段 第二段/g).length, 1);
+  assert.match(message.content, /注释 1.*第一段.*注释 2.*第二段.*【问题】/s);
+  assert.equal(splitPrompt(message).question, '比较差异');
+  assert.doesNotMatch(compose(draft, 'selection').content, /背景/);
+  assert.deepEqual(emptyDraft.contexts, []);
 });

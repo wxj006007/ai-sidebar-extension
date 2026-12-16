@@ -38,6 +38,11 @@ export const previewPlatform: PanelPlatform = {
         switch (type) {
           case MessageType.GET_SETTINGS:
             respond(MessageType.SETTINGS_UPDATED, settings);
+            if (prefix.endsWith(':selection')) queueMicrotask(() => {
+              for (const selection of page.text.split('。').filter(Boolean)) {
+                respond(MessageType.ASK_WITH_SELECTION, { ...page, selection });
+              }
+            });
             break;
           case MessageType.SAVE_SETTINGS:
             settings = normalizeSettings({ ...settings, ...payload });

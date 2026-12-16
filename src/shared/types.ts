@@ -10,6 +10,7 @@ export interface ChatMessage {
   stopped?: boolean;
   error?: string;
   modelLabel?: string;
+  sources?: Pick<PageContext, 'title' | 'url' | 'selection' | 'attachFullPage'>[];
   source?: { title: string; url: string };
 }
 

@@ -3,38 +3,47 @@ import { ArrowUp, ChevronDown, FileText, Globe2, ImagePlus, LoaderCircle, Square
 import { MAX_IMAGES_PER_MESSAGE } from '../../shared/constants';
 import { blobToCompressedDataUrl } from '../../shared/image-utils';
 import { useChat } from '../context/ChatContext';
-import { canSend, tools } from '../context/compose';
+import { contextLabel } from '../../shared/context-format';
+import { canSend, pageImages, tools } from '../context/compose';
 import ModelSwitcher, { Popover } from './ModelSwitcher';
 import QuickTools, { toolIcons } from './QuickTools';
 import '../styles/composer.css';
 
 function Attachments() {
   const { draft, updateDraft } = useChat();
-  const { context, images, tool } = draft;
-  const pageImages = context?.images ?? [];
-  function detach() {
-    updateDraft({ context: undefined, tool: tool === 'summary' ? undefined : tool });
+  const { contexts, images, tool } = draft;
+  const attachedImages = pageImages(draft);
+  function detach(index: number) {
+    updateDraft({
+      contexts: contexts.filter((_, i) => i !== index),
+      tool: tool === 'summary' && contexts[index].attachFullPage ? undefined : tool,
+    });
   }
   function removeImage(index: number) {
-    if (context && index < pageImages.length) {
-      const remaining = pageImages.filter((_, i) => i !== index);
-      if (!remaining.length && !context.selection && !context.attachFullPage) detach();
-      else updateDraft({ context: { ...context, images: remaining } });
-    } else updateDraft({ images: images.filter((_, i) => i !== index - pageImages.length) });
+    for (const [i, page] of contexts.entries()) {
+      const pictures = page.images ?? [];
+      if (index < pictures.length) {
+        const remaining = pictures.filter((_, j) => j !== index);
+        if (!remaining.length && !page.selection && !page.attachFullPage) return detach(i);
+        return updateDraft({ contexts: contexts.map((item, j) => j === i ? { ...page, images: remaining } : item) });
+      }
+      index -= pictures.length;
+    }
+    updateDraft({ images: images.filter((_, i) => i !== index) });
   }
   return <>
-    {context && (
-      <div className="context-chip">
+    {contexts.map((context, index) => (
+      <div className="context-chip" key={index}>
         <FileText size={17} />
         <div>
-          <strong title={context.url}>{context.attachFullPage ? '网页正文' : '网页选区'} · {context.title || context.url}</strong>
+          <strong title={context.url}>{contextLabel(context, index)} · {context.title || context.url}</strong>
           {context.selection && <p title={context.selection}>{context.selection}</p>}
         </div>
-        <button className="icon-button" title="移除网页" onClick={detach}><X size={15} /></button>
+        <button className="icon-button" title={'移除' + contextLabel(context, index)} onClick={() => detach(index)}><X size={15} /></button>
       </div>
-    )}
-    {!!(pageImages.length + images.length) && <div className="image-strip">
-      {[...pageImages, ...images].map((url, i) => <div key={i}>
+    ))}
+    {!!(attachedImages.length + images.length) && <div className="image-strip">
+      {[...attachedImages, ...images].map((url, i) => <div key={i}>
         <img src={url} alt={'待发送图片 ' + (i + 1)} />
         <button aria-label={'移除图片 ' + (i + 1)} onClick={() => removeImage(i)}><X size={12} /></button>
       </div>)}
@@ -65,7 +74,7 @@ export default function ChatInput({ onOpenSettings }: { onOpenSettings: () => vo
   const picker = useRef<HTMLInputElement>(null);
   const [processing, setProcessing] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const { tool, text, context, images } = draft;
+  const { tool, text, contexts, images } = draft;
   const generating = !!state.reply;
   const elsewhere = state.generatingConversationId && state.generatingConversationId !== state.currentConversationId;
   const ready = canSend(draft) && !processing && !reading;
@@ -76,13 +85,13 @@ export default function ChatInput({ onOpenSettings }: { onOpenSettings: () => vo
     el.style.height = el.scrollHeight + 'px';
   }, [text]);
   useEffect(() => {
-    if (context || tool) input.current?.focus();
-  }, [context, tool]);
+    if (contexts.length || tool) input.current?.focus();
+  }, [contexts, tool]);
 
   async function addFiles(files: FileList) {
     const candidates = Array.from(files).filter(f => f.type.startsWith('image/'));
     if (!candidates.length) return notify('请选择图片文件');
-    const available = MAX_IMAGES_PER_MESSAGE - images.length - (context?.images?.length ?? 0);
+    const available = MAX_IMAGES_PER_MESSAGE - images.length - pageImages(draft).length;
     if (candidates.length > available) notify('每条消息最多附加 ' + MAX_IMAGES_PER_MESSAGE + ' 张图片');
     if (processing || available <= 0) return;
     setProcessing(true);
@@ -126,7 +135,7 @@ export default function ChatInput({ onOpenSettings }: { onOpenSettings: () => vo
           <ToolChip />
           <Attachments />
           <textarea ref={input} rows={1} aria-label="消息" value={text}
-            placeholder={tool ? tools[tool].placeholder : context ? '想了解这段内容的哪些方面？' : '输入消息，或粘贴图片…'}
+            placeholder={tool ? tools[tool].placeholder : contexts.length ? '想了解这些内容的哪些方面？' : '输入消息，或粘贴图片…'}
             onChange={event => updateDraft({ text: event.target.value })}
             onKeyDown={event => {
               if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229 || event.shiftKey) return;
@@ -155,7 +164,7 @@ export default function ChatInput({ onOpenSettings }: { onOpenSettings: () => vo
             if (event.target.files?.length) void addFiles(event.target.files);
             event.target.value = '';
           }} />
-          <button className="icon-button" title="附加当前页" aria-pressed={!!context?.attachFullPage} disabled={reading}
+          <button className="icon-button" title="附加当前页" aria-pressed={contexts.some(page => page.attachFullPage)} disabled={reading}
             onClick={() => readPage()}>{reading ? <LoaderCircle size={18} /> : <Globe2 size={18} />}</button>
           {generating
             ? <button className="send-button stop" disabled={state.stopping} onClick={stopGeneration} title={elsewhere ? '停止另一对话的生成' : '停止生成'}>

@@ -10,7 +10,7 @@
 npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-预览使用真正的 React 界面、本地模拟回复与网页夹具。设置和对话只存于预览标签页的 `sessionStorage`。用 [首次配置预览](http://127.0.0.1:5173/src/sidepanel/?demo=setup) 检查空安装状态。模拟数据由 Vite 开发入口加载。一般使用 320px 和 420px 视口复查布局与深浅主题。
+预览使用真正的 React 界面、本地模拟回复与网页夹具。设置和对话只存于预览标签页的 `sessionStorage`。用 [多段注释预览](http://127.0.0.1:5173/src/sidepanel/?demo=selection) 检查移除和发送，用 [首次配置预览](http://127.0.0.1:5173/src/sidepanel/?demo=setup) 检查空安装状态。模拟数据由 Vite 开发入口加载。一般使用 320px 和 420px 视口复查布局与深浅主题。
 
 ## 自动验证
 

@@ -221,3 +221,18 @@ test('旧请求被替换后，延迟到达的结果和清理都不会影响新�
     ['old', 'RECEIVE_REPLY_DONE'], ['new', 'RECEIVE_REPLY_DONE'],
   ]);
 });
+
+test('侧栏连接前连续问 AI，先选的片段采集较慢时仍按原序投递', async t => {
+  const gate = Promise.withResolvers();
+  t.mock.method(chrome.tabs, 'sendMessage', () => gate.promise, { times: 1 });
+  for (const selection of ['甲', '乙']) {
+    chrome.runtime.onMessage.emit({ type: 'ASK_SELECTION', payload: { selection } }, { tab: { windowId: 1, id: 1 } });
+  }
+  await setImmediate();
+  const panel = connect(t);
+  await panel.send('GET_SETTINGS');
+  assert.equal(panel.replies.length, 1);
+  gate.resolve();
+  await setImmediate();
+  assert.deepEqual(panel.replies.slice(1).map(action => action.payload.selection), ['甲', '乙']);
+});
