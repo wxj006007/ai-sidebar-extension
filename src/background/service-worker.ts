@@ -131,10 +131,20 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   }
 });
 
-chrome.runtime.onMessage.addListener(({ type, payload }, sender) => {
+chrome.runtime.onMessage.addListener(({ type, payload }, sender, respond) => {
   const tab = sender.tab;
   if (!tab) return;
   switch (type) {
+    case MessageType.GET_PANEL_STATE:
+      // Chromium 有时将侧栏文档的窗口 ID 报为 -1。优先用已绑定窗口的端口，重连时再查询浏览器。
+      if (hasPanel(tab.windowId)) {
+        respond({ open: true });
+        return;
+      }
+      void chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'], windowIds: [tab.windowId] })
+        .then(contexts => respond({ open: contexts.length > 0 }))
+        .catch(() => respond({ open: hasPanel(tab.windowId) }));
+      return true;
     case MessageType.OPEN_SIDEPANEL:
       openPanel(tab.windowId);
       break;
@@ -161,6 +171,20 @@ async function panelWindow(port: chrome.runtime.Port): Promise<number | undefine
   return (await chrome.windows.getCurrent()).id;
 }
 
+function hasPanel(windowId: number) {
+  return [...panels].some(panel => panel.windowId === windowId);
+}
+
+async function notifyPanelState(windowId: number) {
+  const tabs = await chrome.tabs.query({ windowId }).catch(() => []);
+  const open = hasPanel(windowId);
+  for (const tab of tabs) {
+    if (tab.id == null) continue;
+    // 浏览器内部页面、尚未注入的页面和已关闭的标签页没有接收端。
+    void chrome.tabs.sendMessage(tab.id, { type: MessageType.PANEL_STATE, open }).catch(() => {});
+  }
+}
+
 async function initializePanel(panel: Panel) {
   // 先定位窗口再读取配置，定位期间其他窗口的保存也要包含在首份设置里。
   const windowId = panel.port.name === 'sidepanel' ? await panelWindow(panel.port).catch(() => undefined) : undefined;
@@ -169,22 +193,19 @@ async function initializePanel(panel: Panel) {
   panel.initialized = true;
   if (windowId == null) return;
   panel.windowId = windowId;
+  void notifyPanelState(windowId);
   deliverActions(windowId);
 }
 
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'sidepanel' && port.name !== 'options') return;
-  const isSidebar = port.name === 'sidepanel';
   const panel: Panel = { port };
   panels.add(panel);
-  if (isSidebar) void chrome.storage.local.set({ side_panel_open: true });
   port.onMessage.addListener((message: ExtensionMessage) => handleMessage(panel, message));
   port.onDisconnect.addListener(() => {
     panels.delete(panel);
     panel.generation?.controller.abort();
-    if (isSidebar && ![...panels].some(item => item.port.name === 'sidepanel')) {
-      void chrome.storage.local.set({ side_panel_open: false });
-    }
+    if (panel.windowId != null) void notifyPanelState(panel.windowId);
   });
 });
 

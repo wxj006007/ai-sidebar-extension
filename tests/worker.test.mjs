@@ -192,7 +192,6 @@ test('首块前停止、过期停止和端口断开只影响所属请求', async
   assert.equal(a.replies.at(-1).type, 'RECEIVE_REPLY_CHUNK');
   b.disconnect();
   await parallel;
-  assert.equal(storage.side_panel_open, true);
   assert.equal(requests.mock.calls[0].arguments[1].signal.aborted, false);
   await a.send('STOP_GENERATION', 'second');
   await second;
@@ -249,7 +248,27 @@ test('设置标签页同步配置，既不占用侧栏也不接收网页操作',
   assert.equal(panel.replies.at(-1).type, 'ASK_WITH_SELECTION');
   assert.ok(!options.replies.some(m => m.type === 'ASK_WITH_SELECTION'));
   panel.disconnect();
-  assert.equal(storage.side_panel_open, false);
+  assert.equal(storage.side_panel_open, undefined);
+});
+
+test('侧栏状态按网页所属窗口查询，开关仅通知同窗口网页', async t => {
+  const events = [];
+  t.mock.method(chrome.tabs, 'sendMessage', async (id, message) => events.push([id, message.open]));
+  t.mock.method(chrome.runtime, 'getContexts', async ({ documentIds, windowIds }) => {
+    if (documentIds) return [{ windowId: Number(documentIds[0]) }];
+    return windowIds.includes(2) ? [{ windowId: 2 }] : [];
+  });
+  const state = windowId => new Promise(resolve => {
+    chrome.runtime.onMessage.emit({ type: 'GET_PANEL_STATE' }, { tab: { windowId } }, resolve);
+  });
+  assert.deepEqual(await state(1), { open: false });
+  assert.deepEqual(await state(2), { open: true });
+  const panel = connect(t, 2);
+  await panel.send('GET_SETTINGS');
+  await setImmediate();
+  panel.disconnect();
+  await setImmediate();
+  assert.deepEqual(events, [[2, true], [2, false]]);
 });
 
 test('兼容 Magpie 的两种档位格式，未知与明确无档位的模型分别处理', async t => {

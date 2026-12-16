@@ -80,12 +80,13 @@ test('Chromium 扩展原生流程', { timeout: 90000 }, async t => {
     await new Promise(resolve => fixture.server.close(resolve));
     await rm(directory, { recursive: true, force: true });
   });
-  browser = await chromium.launchPersistentContext(directory, {
+  const launch = () => chromium.launchPersistentContext(directory, {
     channel: 'chromium',
     headless: process.env.SIDEBAR_HEADFUL !== '1',
     args: ['--disable-extensions-except=' + dist, '--load-extension=' + dist, '--enable-unsafe-extension-debugging'],
     viewport: { width: 950, height: 750 },
   });
+  browser = await launch();
   browser.setDefaultTimeout(7000);
   const worker = browser.serviceWorkers()[0] ?? await browser.waitForEvent('serviceworker');
   const extensionOrigin = 'chrome-extension://' + new URL(worker.url()).host;
@@ -232,16 +233,16 @@ test('Chromium 扩展原生流程', { timeout: 90000 }, async t => {
       await panel.setViewportSize({ width: 320, height: 700 });
       await panel.goto(extensionOrigin + '/src/options/index.html');
       await button('使用偏好').click();
-      assert.equal(await storage('side_panel_open'), false);
     }
     await preferences();
+    await fab.waitFor();
     await panel.getByLabel('网址或域名').fill(fixture.http + '/example');
     await button('添加').click();
     await panel.getByText('127.0.0.1', { exact: true }).waitFor();
     await button('保存设置').click();
     await panel.getByText('设置已保存').waitFor();
     await panel.close();
-    await runUntil(async () => await storage('side_panel_open') === false);
+    await fab.waitFor({ state: 'detached' });
     assert.deepEqual((await settings()).hiddenFabSites, ['127.0.0.1']);
     await article.reload();
     await article.locator('p').evaluate(p => window.getSelection().selectAllChildren(p));
@@ -344,5 +345,35 @@ test('Chromium 扩展原生流程', { timeout: 90000 }, async t => {
     const { targetId } = await browserSession.send('Target.createTarget', { url: fixture.http, forTab: true });
     await browserSession.send('Extensions.triggerAction', { id: new URL(worker.url()).host, targetId });
     await runUntil(() => worker.evaluate(async () => (await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] })).length > 0));
+  });
+
+  await t.test('侧栏打开时退出浏览器，重启刷新网页可再次唤起侧栏', async () => {
+    // 模拟旧版本在退出时未收到侧栏断开事件，留下过期标记。
+    await worker.evaluate(() => chrome.storage.local.set({ side_panel_open: true }));
+    await browser.close();
+    browser = await launch();
+    const article = await browser.newPage();
+    await article.goto(fixture.http);
+    await article.reload();
+    const nextWorker = browser.serviceWorkers()[0] ?? await browser.waitForEvent('serviceworker', { timeout: 5000 });
+    const openPanels = () => nextWorker.evaluate(async () =>
+      (await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL'] })).length);
+    assert.equal(await openPanels(), 0);
+    const fab = article.locator('#__ai_sidebar_fab_host__');
+    await fab.waitFor({ timeout: 2500 });
+    await fab.click();
+    await runUntil(async () => await openPanels() > 0);
+    await fab.waitFor({ state: 'detached', timeout: 3000 });
+    await article.reload();
+    await runUntil(() => nextWorker.evaluate(async () => {
+      const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      return chrome.tabs.sendMessage(tab.id, { type: 'GET_PAGE_CONTEXT' }).then(r => r?.ok).catch(() => false);
+    }));
+    assert.equal(await fab.count(), 0);
+    await nextWorker.evaluate(async () => {
+      const { id } = await chrome.windows.getCurrent();
+      await chrome.sidePanel.close({ windowId: id });
+    });
+    await fab.waitFor({ timeout: 3000 });
   });
 });

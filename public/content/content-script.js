@@ -12,7 +12,6 @@
   var MAX_SELECTION_IMAGES = 4;
   // 小于该尺寸的图片视为图标/追踪像素，不提取
   var MIN_IMAGE_SIZE = 60;
-  var SIDE_PANEL_OPEN_KEY = 'side_panel_open';
   var FAB_TOP_RATIO_KEY = 'fab_top_ratio';
   var SETTINGS_KEY = 'ai_sidebar_settings';
 
@@ -237,6 +236,7 @@
   let allowFab = false;
   let dismissed = false;
   let panelOpen = false;
+  let panelRevision = 0;
   let topRatio = DEFAULT_TOP_RATIO;
   let drag = null;
   let dragged = false;
@@ -482,18 +482,46 @@
     }
   }
 
-  chrome.storage.local.get([SETTINGS_KEY, FAB_TOP_RATIO_KEY, SIDE_PANEL_OPEN_KEY], values => {
+  function refreshPanelState() {
+    if (!allowFab || dismissed || !chrome.runtime?.id) return;
+    const revision = ++panelRevision;
+    chrome.runtime.sendMessage({ type: 'GET_PANEL_STATE' }).then(state => {
+      if (revision !== panelRevision) return;
+      panelOpen = state?.open === true;
+      syncFab();
+    }).catch(() => {
+      if (revision !== panelRevision) return;
+      panelOpen = false;
+      syncFab();
+    });
+  }
+
+  chrome.runtime.onMessage.addListener(message => {
+    if (message?.type !== 'PANEL_STATE') return;
+    panelRevision++;
+    panelOpen = message.open;
+    syncFab();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshPanelState();
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) refreshPanelState();
+  });
+
+  chrome.storage.local.get([SETTINGS_KEY, FAB_TOP_RATIO_KEY], values => {
     applySettings(values[SETTINGS_KEY]);
     topRatio = values[FAB_TOP_RATIO_KEY] ?? DEFAULT_TOP_RATIO;
-    panelOpen = values[SIDE_PANEL_OPEN_KEY] === true;
-    syncFab();
+    refreshPanelState();
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
-    if (changes[SETTINGS_KEY]) applySettings(changes[SETTINGS_KEY].newValue);
+    if (changes[SETTINGS_KEY]) {
+      applySettings(changes[SETTINGS_KEY].newValue);
+      refreshPanelState();
+    }
     if (changes[FAB_TOP_RATIO_KEY]) topRatio = changes[FAB_TOP_RATIO_KEY].newValue ?? DEFAULT_TOP_RATIO;
-    if (changes[SIDE_PANEL_OPEN_KEY]) panelOpen = changes[SIDE_PANEL_OPEN_KEY].newValue === true;
-    if (changes[SETTINGS_KEY] || changes[FAB_TOP_RATIO_KEY] || changes[SIDE_PANEL_OPEN_KEY]) syncFab();
+    if (changes[SETTINGS_KEY] || changes[FAB_TOP_RATIO_KEY]) syncFab();
   });
 })();

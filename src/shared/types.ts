@@ -124,10 +124,12 @@ export enum MessageType {
 
   // Background -> Content Script
   GET_PAGE_CONTEXT = 'GET_PAGE_CONTEXT',
+  PANEL_STATE = 'PANEL_STATE',
 
   // Content Script -> Background
   PAGE_CONTEXT_RESULT = 'PAGE_CONTEXT_RESULT',    // payload: PageContext
   OPEN_SIDEPANEL = 'OPEN_SIDEPANEL',              // FAB 点击触发
+  GET_PANEL_STATE = 'GET_PANEL_STATE',
   ASK_SELECTION = 'ASK_SELECTION',                // 选中浮窗「问 AI」，payload: { selection }
   TRANSLATE_SELECTION = 'TRANSLATE_SELECTION',    // 选中浮窗「翻译」，payload: { selection }
 
