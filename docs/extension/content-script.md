@@ -6,7 +6,7 @@
 
 脚本从 `chrome.storage.local` 读取设置并订阅变化。只有 `showFab` 开启、当前域名未在 `hiddenFabSites` 中且 `side_panel_open` 为假时才挂载按钮。网页替换 `body` 时由 `MutationObserver` 恢复挂载。
 
-点击按钮发送 `OPEN_SIDEPANEL`。纵向拖动超过 5 像素时，松手后将按钮中心相对视口高度的比例写入 `fab_top_ratio`，各标签页据此同步。悬停或用 Tab 聚焦会显示关闭按钮，点击后通过 `HIDE_FAB_ON_SITE` 将当前域名加入隐藏列表。图标使用 `chrome.runtime.getURL('icons/icon48.png')`，资源声明位于 `public/manifest.json`。
+点击按钮发送 `OPEN_SIDEPANEL`。纵向拖动超过 5 像素时，松手后将按钮中心相对视口高度的比例写入 `fab_top_ratio`，各标签页据此同步。悬停或用 Tab 聚焦会显示关闭按钮，点击后仅在当前文档内隐藏，刷新或新开标签页会重新显示。需要永久隐藏时，在「使用偏好」中添加域名。图标使用 `chrome.runtime.getURL('icons/icon48.png')`，资源声明位于 `public/manifest.json`。
 
 ## 划词工具栏
 

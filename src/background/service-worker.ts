@@ -44,13 +44,13 @@ function postStatus(panel: Panel, settings: Settings) {
 }
 
 function saveSettings(
-  patch: (settings: Settings) => Partial<Settings>,
-  sender?: Panel,
+  patch: Partial<Settings>,
+  sender: Panel,
   requestId?: string
 ) {
   writes = writes.then(async () => {
     const current = await readSettings();
-    const settings = normalizeSettings({ ...current, ...patch(current) });
+    const settings = normalizeSettings({ ...current, ...patch });
     await chrome.storage.local.set({ [STORAGE_KEYS.SETTINGS]: settings });
     for (const panel of panels) {
       if (panel !== sender && panel.windowId == null) continue;
@@ -62,7 +62,6 @@ function saveSettings(
       postStatus(panel, settings);
     }
   }).catch((error) => {
-    if (!sender) return;
     const detail = errorMessage(error);
     const message = /quota/i.test(detail)
       ? '扩展的本地存储空间不足，请清理部分对话后重试'
@@ -147,14 +146,6 @@ chrome.runtime.onMessage.addListener(({ type, payload }, sender) => {
       void runPageAction(tab, action, selection);
       break;
     }
-    case MessageType.HIDE_FAB_ON_SITE: {
-      const hostname = payload?.hostname;
-      if (typeof hostname !== 'string' || !hostname) return;
-      void saveSettings(({ hiddenFabSites }) => ({
-        hiddenFabSites: [...new Set([...hiddenFabSites, hostname])],
-      }));
-      break;
-    }
   }
 });
 
@@ -208,7 +199,7 @@ async function handleMessage(panel: Panel, message: ExtensionMessage) {
       }
       break;
     case MessageType.SAVE_SETTINGS:
-      return saveSettings(() => payload, panel, requestId);
+      return saveSettings(payload, panel, requestId);
     case MessageType.FETCH_MODELS:
     case MessageType.TEST_CONNECTION: {
       const testing = type === MessageType.TEST_CONNECTION;

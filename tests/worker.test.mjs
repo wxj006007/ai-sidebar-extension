@@ -64,17 +64,17 @@ test('并发保存按落盘顺序回执，切模型、改 Key 和隐藏站点保
     await set(patch);
   });
   const save = a.send('SAVE_SETTINGS', 'key', { apiKey: 'new-key' });
-  chrome.runtime.onMessage.emit({ type: 'HIDE_FAB_ON_SITE', payload: { hostname: 'site.test' } }, { tab: {} });
+  const hide = b.send('SAVE_SETTINGS', 'sites', { hiddenFabSites: ['site.test'] });
   const select = b.send('SAVE_SETTINGS', 'model', { model });
   await setImmediate();
   assert.equal(a.replies.length, 1);
   gate.resolve();
-  await Promise.all([save, select]);
+  await Promise.all([save, hide, select]);
   assert.equal(storage[key].apiKey, 'new-key');
   assert.equal(storage[key].model, model);
   assert.deepEqual(storage[key].hiddenFabSites, ['site.test']);
   assert.deepEqual(a.replies.map((m) => m.requestId).filter(Boolean), ['key']);
-  assert.deepEqual(b.replies.map((m) => m.requestId).filter(Boolean), ['model']);
+  assert.deepEqual(b.replies.map((m) => m.requestId).filter(Boolean), ['sites', 'model']);
   assert.deepEqual(a.replies.findLast((m) => m.type === 'SETTINGS_UPDATED').payload, storage[key]);
 });
 

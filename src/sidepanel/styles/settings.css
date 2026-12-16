@@ -392,6 +392,7 @@ summary.catalog-group-heading:focus-visible { outline-offset: -2px; }
 .settings-tool input:checked { background: var(--accent); }
 .settings-tool input:checked::after { transform: translateX(16px); }
 .settings-site { margin-top: 10px; }
+.settings-site button { flex: none; }
 
 .settings-footer {
   padding-block: 13px 16px;

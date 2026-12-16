@@ -48,3 +48,10 @@ test('清理误加入的内部 uid，已删除的模型不会重新出现', () =
   assert.deepEqual(settings.savedModels, [{ uid, id: 'a' }]);
   assert.equal(normalizeSettings({ ...settings, savedModels: [] }).model, '');
 });
+
+test('旧隐藏域名和新粘贴的网址按 hostname 去重，排除非网页地址', () => {
+  const hiddenFabSites = ['old.test', 'https://OLD.test:8080/page', 'blog.old.test', 'file:///a', '*.test', 'bad host'];
+  const settings = normalizeSettings({ hiddenFabSites });
+  assert.deepEqual(settings.hiddenFabSites, ['old.test', 'blog.old.test']);
+  assert.deepEqual(normalizeSettings(settings), settings);
+});

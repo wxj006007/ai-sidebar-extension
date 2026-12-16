@@ -9,7 +9,7 @@ import '../styles/settings.css';
 
 type Draft = Partial<Omit<Settings, 'hiddenFabSites'>> & {
   editor?: SavedModel;
-  restoredSites?: string[];
+  siteEdits?: Record<string, boolean>;
 };
 
 const tabs = [
@@ -26,11 +26,16 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
   const discardDialog = useRef<HTMLDialogElement>(null);
   const services = useRef<HTMLFieldSetElement>(null);
 
-  // 只记录本次恢复的站点，编辑过程中网页新隐藏的站点仍来自最新设置。
-  const { editor, restoredSites = [], ...fields } = draft;
+  // 只将本次添加和移除的域名叠加到其他窗口同步过来的最新列表上。
+  const { editor, siteEdits = {}, ...fields } = draft;
   const edits: Partial<Settings> = { ...fields };
-  if (restoredSites.length) {
-    edits.hiddenFabSites = settings.hiddenFabSites.filter(site => !restoredSites.includes(site));
+  if (draft.siteEdits) {
+    const sites = new Set(settings.hiddenFabSites);
+    for (const [site, hidden] of Object.entries(siteEdits)) {
+      if (hidden) sites.add(site);
+      else sites.delete(site);
+    }
+    edits.hiddenFabSites = [...sites];
   }
   const form = { ...settings, ...edits };
   // 「完成」和底部保存采用同一份编辑结果，包括还展开着的模型。
@@ -122,7 +127,7 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
         <Preferences
           form={form}
           update={update}
-          restoreSite={site => update({ restoredSites: [...restoredSites, site] })}
+          setSiteHidden={(site, hidden) => update({ siteEdits: { ...siteEdits, [site]: hidden } })}
         />
       </fieldset>
 

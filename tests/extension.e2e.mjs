@@ -148,8 +148,54 @@ test('Chromium 扩展原生流程', { timeout: 90000 }, async t => {
     assert.equal(fixture.requests.at(-1).auth, 'Bearer fixture-model');
   });
 
-  await t.test('网页上下文、划词工具栏与悬浮按钮唤起真实侧栏', async () => {
+  await t.test('叉号仅本页生效，永久名单按域名保存并可恢复', async () => {
     await panel.close();
+    const article = await browser.newPage();
+    await article.goto(fixture.http);
+    const fab = article.locator('#__ai_sidebar_fab_host__');
+    await fab.hover();
+    const box = await fab.boundingBox();
+    await article.mouse.click(box.x + box.width - 4, box.y + 4);
+    await fab.waitFor({ state: 'detached' });
+    assert.deepEqual((await settings()).hiddenFabSites, []);
+    const second = await browser.newPage();
+    await second.goto(fixture.http);
+    await second.locator('#__ai_sidebar_fab_host__').waitFor();
+    assert.equal(await fab.count(), 0);
+    await second.close();
+    await article.reload();
+    await fab.waitFor();
+
+    async function preferences() {
+      panel = await browser.newPage();
+      await panel.setViewportSize({ width: 320, height: 700 });
+      await panel.goto(panelURL);
+      await button('设置').click();
+      await button('使用偏好').click();
+    }
+    await preferences();
+    await panel.getByLabel('网址或域名').fill(fixture.http + '/example');
+    await button('添加').click();
+    await panel.getByText('127.0.0.1', { exact: true }).waitFor();
+    await button('保存设置').click();
+    await textbox().waitFor();
+    await panel.close();
+    await runUntil(async () => await storage('side_panel_open') === false);
+    assert.deepEqual((await settings()).hiddenFabSites, ['127.0.0.1']);
+    await article.reload();
+    await article.locator('p').evaluate(p => window.getSelection().selectAllChildren(p));
+    await article.locator('#__ai_sidebar_bubble_host__').waitFor();
+    assert.equal(await fab.count(), 0);
+    await preferences();
+    await button('恢复显示').click();
+    await button('保存设置').click();
+    await textbox().waitFor();
+    await panel.close();
+    await fab.waitFor();
+    await article.close();
+  });
+
+  await t.test('网页上下文、划词工具栏与悬浮按钮唤起真实侧栏', async () => {
     const article = await browser.newPage();
     await article.goto(fixture.http);
     const fab = article.locator('#__ai_sidebar_fab_host__');

@@ -69,7 +69,7 @@ export interface Settings {
   model: string;              // 当前激活模型的 uid（应为 savedModels 之一，或空）
   pageContextMode: PageContextMode; // 右键问 AI 时附带的页面上下文范围
   savedModels: SavedModel[];  // 用户收藏的模型列表（持久化、可编辑、可删）
-  hiddenFabSites: string[];   // 用户通过悬浮窗小叉叉隐藏的站点 hostname 列表
+  hiddenFabSites: string[];   // 使用偏好中永久隐藏悬浮按钮的 hostname 列表
 }
 
 /** 历史消息（发给后端拼 OpenAI messages 用） */
@@ -117,7 +117,6 @@ export enum MessageType {
   // Content Script -> Background
   PAGE_CONTEXT_RESULT = 'PAGE_CONTEXT_RESULT',    // payload: PageContext
   OPEN_SIDEPANEL = 'OPEN_SIDEPANEL',              // FAB 点击触发
-  HIDE_FAB_ON_SITE = 'HIDE_FAB_ON_SITE',          // FAB 小叉叉触发，payload: { hostname }
   ASK_SELECTION = 'ASK_SELECTION',                // 选中浮窗「问 AI」，payload: { selection }
   TRANSLATE_SELECTION = 'TRANSLATE_SELECTION',    // 选中浮窗「翻译」，payload: { selection }
 

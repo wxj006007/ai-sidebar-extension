@@ -227,7 +227,7 @@
       <button class="fab" type="button" title="AI Sidebar" aria-label="AI Sidebar">
         <img alt="" draggable="false" src="${chrome.runtime.getURL('icons/icon48.png')}">
       </button>
-      <button class="close" type="button" title="在此网站隐藏悬浮按钮" aria-label="在此网站隐藏悬浮按钮">
+      <button class="close" type="button" title="本次隐藏悬浮按钮，刷新后恢复" aria-label="本次隐藏悬浮按钮，刷新后恢复">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
       </button>
     </div>
@@ -235,6 +235,7 @@
 
   const fab = fabRoot.querySelector('.fab');
   let allowFab = false;
+  let dismissed = false;
   let panelOpen = false;
   let topRatio = DEFAULT_TOP_RATIO;
   let drag = null;
@@ -252,7 +253,7 @@
 
   function syncFab() {
     observer.disconnect();
-    if (!allowFab || panelOpen) {
+    if (!allowFab || dismissed || panelOpen) {
       fabHost.remove();
       return;
     }
@@ -297,7 +298,8 @@
   });
   fabRoot.querySelector('.close').addEventListener('click', event => {
     event.stopPropagation();
-    chrome.runtime.sendMessage({ type: 'HIDE_FAB_ON_SITE', payload: { hostname: location.hostname } });
+    dismissed = true;
+    syncFab();
   });
 
   // 3) 划词工具栏。保留用户触发操作时的选区，供后台读取正文和选区内的图片。

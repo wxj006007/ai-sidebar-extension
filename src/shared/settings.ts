@@ -51,6 +51,18 @@ function normalizeModels(raw: unknown, selected: string) {
   return { savedModels, model: active?.uid ?? '' };
 }
 
+export function siteHostname(value: string): string {
+  const input = value.trim();
+  if (!input || /[\\*\s]/.test(input) || input.startsWith('/')) return '';
+  try {
+    const url = new URL(input.includes('://') ? input : 'https://' + input);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return '';
+    return url.hostname;
+  } catch {
+    return '';
+  }
+}
+
 export function normalizeSettings(raw: unknown): Settings {
   const source = record(raw);
   const { pageContextMode, theme, hiddenFabSites, showFab, showSelectionToolbar } = source;
@@ -62,7 +74,7 @@ export function normalizeSettings(raw: unknown): Settings {
     baseUrl: text(source.baseUrl),
     apiKey: text(source.apiKey),
     pageContextMode: mode === 'full' || mode === 'selection' ? mode : 'window',
-    hiddenFabSites: Array.isArray(hiddenFabSites) ? hiddenFabSites.map(text).filter(Boolean) : [],
+    hiddenFabSites: Array.isArray(hiddenFabSites) ? [...new Set(hiddenFabSites.map(text).map(siteHostname).filter(Boolean))] : [],
     theme: theme === 'light' || theme === 'dark' ? theme : DEFAULT_SETTINGS.theme,
     showFab: typeof showFab === 'boolean' ? showFab : DEFAULT_SETTINGS.showFab,
     showSelectionToolbar: typeof showSelectionToolbar === 'boolean'
